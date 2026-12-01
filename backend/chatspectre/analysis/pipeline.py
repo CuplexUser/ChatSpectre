@@ -16,7 +16,9 @@ from ..db import transaction, utcnow
 from .clusters import paraphrase_clusters
 from .embeddings import Embedder, embed_missing, load_embeddings
 from .features import timing_features
+from ..collect.ingest import normalize_text, token_count
 from .scoring import AuthorSignals, score_author
+from .text_features import has_em_dash, is_polished, paste_stats, self_repeats
 from .topic_timing import joins_after_chapter, topic_context, topic_join_ratio
 
 log = logging.getLogger(__name__)
@@ -78,7 +80,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
 
     # 2. Load messages once.
     rows = conn.execute(
-        """SELECT m.author_id, m.video_id, m.ts_us, m.offset_ms, m.text_id, s.channel_id
+        """SELECT m.author_id, m.video_id, m.ts_us, m.offset_ms, m.text_id, m.raw_text, s.channel_id
            FROM messages m JOIN streams s ON s.video_id = m.video_id
            ORDER BY m.video_id, m.ts_us"""
     ).fetchall()
@@ -94,6 +96,13 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
     stream_channel: dict[str, str] = {}
     first_ts: dict[str, int] = {}
     stream_duration: dict[str, int] = defaultdict(int)
+    # (time s, length) per author per stream, for paste speed; characters per (author, stream) for volume.
+    sized: dict[str, dict[str, list[tuple[float, int]]]] = defaultdict(lambda: defaultdict(list))
+    chars: dict[tuple[str, str], int] = defaultdict(int)
+    repeat_candidates: dict[str, list[int]] = defaultdict(list)  # author -> long-enough text_ids in order
+    polished: dict[str, int] = defaultdict(int)
+    em_dashes: dict[str, int] = defaultdict(int)
+    text_tokens: dict[int, int] = {}
 
     for r in rows:
         author, video = r["author_id"], r["video_id"]
@@ -104,13 +113,26 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
         stream_channel[video] = r["channel_id"]
         if author not in first_ts or r["ts_us"] < first_ts[author]:
             first_ts[author] = r["ts_us"]
+        raw = r["raw_text"] or ""
+        sized[author][video].append((r["ts_us"] / 1e6, len(raw)))
+        chars[(author, video)] += len(raw)
+        if len(raw) >= p.long_msg_chars and is_polished(raw):
+            polished[author] += 1
+        if has_em_dash(raw):
+            em_dashes[author] += 1
         if r["text_id"] is not None:
+            tid = r["text_id"]
+            if tid not in text_tokens:
+                text_tokens[tid] = token_count(normalize_text(raw))
+            if text_tokens[tid] >= p.self_repeat_min_tokens:
+                repeat_candidates[author].append(tid)
             author_texts[author].append(r["text_id"])
             text_authors[r["text_id"]].add(author)
             text_streams[r["text_id"]].add(video)
 
     # 3. Paraphrase clusters, kept only when several distinct accounts share them.
     text_ids, mat = load_embeddings(conn, p.min_tokens)
+    vector_of = {int(t): mat[i] for i, t in enumerate(text_ids)}
     present = np.array([tid in text_authors for tid in text_ids], dtype=bool)
     text_ids, mat = text_ids[present], mat[present]
     groups = [text_ids[idx] for idx in paraphrase_clusters(mat, p.similarity_threshold, p.knn_k, p.max_component_size)]
@@ -184,7 +206,13 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
         if r["author_id"]:
             mod_counts[r["author_id"]] = r["n"]
 
-    # 7. Features and scores.
+    # 7. Volume relative to each stream's typical account.
+    stream_author_chars: dict[str, list[int]] = defaultdict(list)
+    for (_, video), n in chars.items():
+        stream_author_chars[video].append(n)
+    stream_median_chars = {v: max(float(np.median(ns)), 1.0) for v, ns in stream_author_chars.items()}
+
+    # 8. Features and scores.
     feature_rows = []
     flagged = 0
     for author, per_stream in times.items():
@@ -203,6 +231,10 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
         created = _iso_to_epoch_s(m["created_at"]) if m else None
         if created is not None:
             age = max(0.0, (first_ts[author] / 1e6 - created) / 86400)
+        busiest = max(per_stream, key=lambda v: chars[(author, v)])
+        stream_chars = chars[(author, busiest)]
+        ps = paste_stats(list(sized[author].values()), p.long_msg_chars, p.max_typing_cps)
+        n_polished = polished.get(author, 0)
         signals = AuthorSignals(
             msg_count=tf.msg_count,
             n_iats=tf.n_iats,
@@ -218,6 +250,14 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
             topic_joins=joins,
             channels_seen=len({stream_channel[v] for v in per_stream}),
             mod_actions=mod_counts.get(author, 0),
+            stream_chars=stream_chars,
+            stream_chars_ratio=stream_chars / stream_median_chars[busiest],
+            long_msgs=ps.long_msgs,
+            fast_long_msgs=ps.fast_long_msgs,
+            median_fast_cps=ps.median_fast_cps,
+            self_repeats=self_repeats(repeat_candidates.get(author, []), vector_of, p.self_repeat_similarity),
+            polished_msgs=n_polished,
+            em_dash_msgs=em_dashes.get(author, 0),
         )
         result = score_author(signals, p)
         if result.score >= p.flag_score:
@@ -239,6 +279,13 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
                 ratio,
                 joins,
                 signals.mod_actions,
+                sum(chars[(author, v)] for v in per_stream),
+                signals.stream_chars_ratio,
+                ps.long_msgs,
+                ps.fast_long_msgs,
+                signals.self_repeats,
+                n_polished / ps.long_msgs if ps.long_msgs else None,
+                signals.em_dash_msgs,
                 result.score,
                 json.dumps([asdict(r) for r in result.reasons]),
             )
@@ -247,8 +294,9 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
         conn.executemany(
             """INSERT INTO author_features(run_id, author_id, msg_count, rate_per_min, iat_median_s, iat_cv,
                    burst_max, account_age_days, streams_seen, channels_seen, cluster_share, cluster_count,
-                   topic_join_ratio, topic_joins, mod_actions, score, reasons)
-               VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   topic_join_ratio, topic_joins, mod_actions, total_chars, stream_chars_ratio, long_msgs,
+                   fast_long_msgs, self_repeats, polished_share, em_dash_msgs, score, reasons)
+               VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             feature_rows,
         )
 

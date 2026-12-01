@@ -12,8 +12,8 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from ..analysis.pipeline import start_run
-from ..config import settings
-from ..db import enqueue_job, latest_run_id, run_flag_score, utcnow
+from ..config import AnalysisParams, settings
+from ..db import enqueue_job, latest_run_id, run_flag_score, run_params, utcnow
 from .deps import Conn, rows
 
 router = APIRouter(prefix="/api", tags=["analysis"])
@@ -78,6 +78,10 @@ AUTHOR_SORTS = {
     "cluster_share": "f.cluster_share",
     "rate_per_min": "f.rate_per_min",
     "burst_max": "f.burst_max",
+    "total_chars": "f.total_chars",
+    "fast_long_msgs": "f.fast_long_msgs",
+    "self_repeats": "f.self_repeats",
+    "polished_share": "f.polished_share",
 }
 
 
@@ -166,6 +170,24 @@ def get_author(author_id: str, conn: Conn) -> dict:
     result["iat_histogram"] = [
         {"upper_s": e if e < 1e9 else None, "count": int(c)} for e, c in zip(edges, counts)
     ]
+
+    # Message length against time since the previous message: pasted text sits far above typing speed.
+    params = run_params(conn, run_id)
+    max_cps = float(params.get("max_typing_cps", AnalysisParams.max_typing_cps))
+    long_chars = int(params.get("long_msg_chars", AnalysisParams.long_msg_chars))
+    seq = conn.execute(
+        "SELECT video_id, ts_us, raw_text FROM messages WHERE author_id = ? ORDER BY video_id, ts_us", (author_id,)
+    ).fetchall()
+    points = []
+    for prev, cur in zip(seq, seq[1:]):
+        gap = (cur["ts_us"] - prev["ts_us"]) / 1e6
+        if prev["video_id"] != cur["video_id"] or gap <= 0:
+            continue
+        n = len(cur["raw_text"] or "")
+        points.append(
+            {"gap_s": round(gap, 2), "chars": n, "fast": n >= long_chars and n / gap > max_cps, "text": (cur["raw_text"] or "")[:120]}
+        )
+    result["typing"] = {"max_typing_cps": max_cps, "long_msg_chars": long_chars, "points": points}
 
     result["clusters"] = (
         rows(

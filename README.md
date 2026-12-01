@@ -74,6 +74,27 @@ cd frontend && pnpm dev
 4. **Overview:** click **Look up accounts** to fetch account ages. This also runs automatically after each recording.
 5. **Analysis runs:** start a run, adjusting thresholds if needed. Then explore **Accounts**, **Paraphrase clusters** and **Cross-channel overlap**.
 
+### What adds to a score
+
+An account is flagged at 2.5 or more (each run records its own threshold). Every rule that fires is listed on the account
+page with the numbers behind it. Thresholds live in `AnalysisParams` in `backend/chatspectre/config.py`.
+
+| Rule | Weight | Fires when |
+|---|---|---|
+| pasted / pasted a lot | 1.5 / 2.5 | 3+ / 8+ long messages (80+ chars) arrive faster than 8 chars/s after the account's previous message |
+| high / heavy volume | 1.0 / 2.0 | 1,500+ / 3,000+ characters in one stream and 10× / 25× the stream's median account |
+| self-repeats | 1.5 | the account reposts its own message (same or nearly the same text) 2+ times |
+| polished prose | 1.0 | 5+ long messages, 80%+ of them capitalized, punctuated, with no slang, emoji or casual spelling |
+| em-dashes | 1.0 | 2+ messages put an em-dash between words |
+| paraphrase-heavy / paraphrases | 2.0 / 1.0 | many of its messages are rewordings that 3+ accounts share |
+| regular timing | 2.0 | 8+ messages at near-constant intervals |
+| burst | 1.0 | 8+ messages within 60 s |
+| topic-triggered | 1.5 | keeps joining right after a topic mark |
+| cross-channel | 0.75 | seen on 3+ channels |
+| moderated | 1.0 | messages deleted or account banned while recording live |
+| account gone | 1.5 | the channel has been terminated or hidden |
+| young / brand-new account | 1.0 / 1.5 | under 60 / 7 days old, **only counted when a behavior rule above also fired** |
+
 ## Trying it without YouTube
 
 A seeder builds a database with planted bots. They post at a fixed interval, reword a campaign message,

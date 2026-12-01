@@ -40,7 +40,24 @@ class AnalysisParams:
     burst_window_s: int = 60
     burst_threshold: int = 8
 
-    # Account age
+    # Volume and pasting
+    long_msg_chars: int = 80  # a "long" message, for paste speed and writing style
+    max_typing_cps: float = 8.0  # ~95 words/min; a long message arriving faster than this was not typed live
+    paste_min_msgs: int = 3
+    paste_heavy_msgs: int = 8
+    volume_min_chars: int = 1500  # characters in one stream before volume counts at all
+    volume_ratio: float = 10.0  # ... and this many times the stream's median account
+    volume_heavy_ratio: float = 25.0
+    self_repeat_min_tokens: int = 6
+    self_repeat_similarity: float = 0.9
+    self_repeat_min: int = 2
+
+    # Writing style
+    style_min_long_msgs: int = 5
+    polished_share: float = 0.8
+    em_dash_min_msgs: int = 2
+
+    # Account age (only counted alongside a behavior signal)
     young_account_days: int = 60
 
     # Topic timing

@@ -15,6 +15,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import { BarChart } from "@mui/x-charts/BarChart";
+import { ScatterChart } from "@mui/x-charts/ScatterChart";
 import { Link as RouterLink, useParams } from "react-router";
 import { useAuthor } from "../api/client";
 import { Disclaimer, Loading, PageHeader, QueryError, ScoreChip, Section, StatTile } from "../components/common";
@@ -33,7 +34,15 @@ export function AuthorPage() {
 
   if (q.isPending) return <Loading />;
   if (q.error) return <QueryError error={q.error} />;
-  const { author, features: f, streams, iat_histogram, clusters, messages, flag_score } = q.data;
+  const { author, features: f, streams, iat_histogram, typing, clusters, messages, flag_score } = q.data;
+  const typed = typing.points.filter((p) => !p.fast);
+  const pasted = typing.points.filter((p) => p.fast);
+  const pointLabel = (points: typeof typing.points) => (_: unknown, { dataIndex }: { dataIndex: number }) => {
+    const p = points[dataIndex];
+    if (!p) return "";
+    const excerpt = p.text.length > 70 ? `${p.text.slice(0, 69)}…` : p.text;
+    return `${p.chars} chars ${fmtNum(p.gap_s, 1)} s after the previous message (${fmtNum(p.chars / p.gap_s, 1)} chars/s): “${excerpt}”`;
+  };
 
   const iatLabels = iat_histogram.map((b, i) => iatLabel(b.upper_s, i > 0 ? (iat_histogram[i - 1].upper_s ?? 0) : 0));
 
@@ -69,7 +78,18 @@ export function AuthorPage() {
         />
         <StatTile label="Timing CV" value={fmtNum(f?.iat_cv, 2)} hint={f?.iat_median_s ? `median gap ${fmtNum(f.iat_median_s)} s` : undefined} />
         <StatTile label="Seen on" value={`${f?.channels_seen ?? new Set(streams.map((s) => s.channel_id)).size} ch.`} hint={`${streams.length} streams`} />
+        <StatTile
+          label="Characters"
+          value={fmtNum(f?.total_chars ?? null)}
+          hint={f?.stream_chars_ratio != null ? `${fmtNum(f.stream_chars_ratio, 1)}× the median account in its busiest stream` : undefined}
+        />
+        <StatTile
+          label="Pasted"
+          value={f?.fast_long_msgs != null ? `${f.fast_long_msgs} / ${f.long_msgs ?? 0}` : "–"}
+          hint="long messages faster than typing"
+        />
       </Box>
+
 
       <Section title="Why this score">
         {!f || f.reasons.length === 0 ? (
@@ -87,6 +107,40 @@ export function AuthorPage() {
         )}
         <Disclaimer />
       </Section>
+
+      {typing.points.length > 0 && (
+        <Section title="Message length vs time since the previous message">
+          <Typography variant="body2" sx={{ color: "text.secondary", mb: 1 }}>
+            Nobody types a long message in a few seconds. Orange points are messages of {typing.long_msg_chars}+ characters
+            that arrived faster than {typing.max_typing_cps} characters per second after the account's previous message:
+            pasted from somewhere or generated.
+          </Typography>
+          <Box sx={{ height: 300 }}>
+            <ScatterChart
+              skipAnimation
+              xAxis={[{ scaleType: "log", label: "Seconds since previous message (log scale)", valueFormatter: (v: number) => fmtNum(v, v < 10 ? 1 : 0) }]}
+              yAxis={[{ label: "Message length (characters)", width: 55, min: 0 }]}
+              series={[
+                {
+                  label: "Typed in time",
+                  color: viz.series1,
+                  markerSize: 4,
+                  data: typed.map((p, i) => ({ id: `t${i}`, x: p.gap_s, y: p.chars })),
+                  valueFormatter: pointLabel(typed),
+                },
+                {
+                  label: "Faster than typing",
+                  color: viz.series2,
+                  markerSize: 4,
+                  data: pasted.map((p, i) => ({ id: `p${i}`, x: p.gap_s, y: p.chars })),
+                  valueFormatter: pointLabel(pasted),
+                },
+              ]}
+              grid={{ horizontal: true, vertical: true }}
+            />
+          </Box>
+        </Section>
+      )}
 
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" }, gap: 3 }}>
         <Section title="Gaps between messages">

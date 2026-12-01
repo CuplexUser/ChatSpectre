@@ -72,6 +72,21 @@ export function AccountsPage() {
     },
     { field: "msg_count", headerName: "Msgs", width: 80, type: "number" },
     {
+      field: "total_chars",
+      headerName: "Chars",
+      description: "Characters posted in total",
+      width: 85,
+      type: "number",
+      valueFormatter: (v: number | null) => fmtNum(v),
+    },
+    {
+      field: "fast_long_msgs",
+      headerName: "Pasted",
+      description: "Long messages that arrived faster than anyone can type since the account's previous message",
+      width: 85,
+      type: "number",
+    },
+    {
       field: "iat_cv",
       headerName: "Timing CV",
       description: "Spread of the gaps between messages divided by their mean. Close to 0 means clockwork-regular; people are usually around 1.",

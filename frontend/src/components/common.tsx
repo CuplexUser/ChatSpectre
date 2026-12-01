@@ -152,6 +152,13 @@ const RULE_LABELS: Record<string, string> = {
   topic_triggered: "topic-triggered",
   cross_channel: "cross-channel",
   moderated: "moderated",
+  heavy_volume: "heavy volume",
+  high_volume: "high volume",
+  pasted_heavy: "pasted a lot",
+  pasted: "pasted",
+  self_repeat: "self-repeats",
+  polished_prose: "polished prose",
+  em_dashes: "em-dashes",
 };
 
 /** Rule chips. In table cells pass `max` and `nowrap` so the row height stays fixed; the full list is in tooltips. */

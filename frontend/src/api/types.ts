@@ -110,8 +110,23 @@ export interface AuthorFeatures {
   topic_join_ratio: number | null;
   topic_joins: number;
   mod_actions: number;
+  // Null in runs made before these features existed.
+  total_chars: number | null;
+  stream_chars_ratio: number | null;
+  long_msgs: number | null;
+  fast_long_msgs: number | null;
+  self_repeats: number | null;
+  polished_share: number | null;
+  em_dash_msgs: number | null;
   score: number;
   reasons: Reason[];
+}
+
+export interface TypingPoint {
+  gap_s: number;
+  chars: number;
+  fast: boolean;
+  text: string;
 }
 
 export interface AuthorRow extends AuthorFeatures {
@@ -161,6 +176,7 @@ export interface AuthorDetail {
   features: AuthorFeatures | null;
   streams: AuthorStream[];
   iat_histogram: { upper_s: number | null; count: number }[];
+  typing: { max_typing_cps: number; long_msg_chars: number; points: TypingPoint[] };
   clusters: {
     cluster_id: number;
     exemplar_text: string;

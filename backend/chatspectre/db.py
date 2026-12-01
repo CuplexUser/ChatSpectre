@@ -157,6 +157,13 @@ CREATE TABLE IF NOT EXISTS author_features (
     topic_join_ratio  REAL,
     topic_joins       INTEGER,
     mod_actions       INTEGER,
+    total_chars       INTEGER,
+    stream_chars_ratio REAL,
+    long_msgs         INTEGER,
+    fast_long_msgs    INTEGER,
+    self_repeats      INTEGER,
+    polished_share    REAL,
+    em_dash_msgs      INTEGER,
     score             REAL NOT NULL,
     reasons           TEXT NOT NULL,
     PRIMARY KEY (run_id, author_id)
@@ -209,8 +216,24 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     return conn
 
 
+# Columns added after the first release, as (table, column, type). init_db adds any that an older DB lacks.
+ADDED_COLUMNS = [
+    ("author_features", "total_chars", "INTEGER"),
+    ("author_features", "stream_chars_ratio", "REAL"),
+    ("author_features", "long_msgs", "INTEGER"),
+    ("author_features", "fast_long_msgs", "INTEGER"),
+    ("author_features", "self_repeats", "INTEGER"),
+    ("author_features", "polished_share", "REAL"),
+    ("author_features", "em_dash_msgs", "INTEGER"),
+]
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    for table, column, kind in ADDED_COLUMNS:
+        existing = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
     conn.execute(
         "INSERT INTO meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO NOTHING",
         (str(SCHEMA_VERSION),),
@@ -252,15 +275,21 @@ def enqueue_job(conn: sqlite3.Connection, kind: str, payload: str = "{}") -> int
     return int(cur.lastrowid)
 
 
+def run_params(conn: sqlite3.Connection, run_id: int | None) -> dict:
+    """The parameters an analysis run was made with, or {} when unknown."""
+    if run_id is None:
+        return {}
+    row = conn.execute("SELECT params FROM analysis_runs WHERE run_id = ?", (run_id,)).fetchone()
+    try:
+        return json.loads(row["params"]) if row else {}
+    except (ValueError, TypeError):
+        return {}
+
+
 def run_flag_score(conn: sqlite3.Connection, run_id: int | None) -> float:
     """The flag threshold an analysis run was made with (scores are only comparable within a run)."""
     default = settings.analysis.flag_score
-    if run_id is None:
-        return default
-    row = conn.execute("SELECT params FROM analysis_runs WHERE run_id = ?", (run_id,)).fetchone()
-    if not row:
-        return default
     try:
-        return float(json.loads(row["params"]).get("flag_score", default))
+        return float(run_params(conn, run_id).get("flag_score", default))
     except (ValueError, TypeError):
         return default

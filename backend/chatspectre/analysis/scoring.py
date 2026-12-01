@@ -26,6 +26,15 @@ class AuthorSignals:
     topic_joins: int = 0
     channels_seen: int = 0
     mod_actions: int = 0
+    # Text volume (from the account's busiest stream) and style
+    stream_chars: int = 0
+    stream_chars_ratio: float = 0.0  # stream_chars divided by the stream's median account
+    long_msgs: int = 0
+    fast_long_msgs: int = 0
+    median_fast_cps: float | None = None
+    self_repeats: int = 0
+    polished_msgs: int = 0
+    em_dash_msgs: int = 0
 
 
 @dataclass
@@ -55,14 +64,6 @@ def score_author(s: AuthorSignals, p: AnalysisParams) -> ScoreResult:
 
     if s.burst_max >= p.burst_threshold:
         reasons.append(Reason("burst", 1.0, f"{s.burst_max} messages within {p.burst_window_s}s"))
-
-    if s.missing:
-        reasons.append(Reason("missing_account", 1.5, "Channel no longer returned by the API (terminated or hidden)"))
-    elif s.account_age_days is not None:
-        if s.account_age_days < 7:
-            reasons.append(Reason("very_young_account", 1.5, f"Account {s.account_age_days:.0f} days old when seen"))
-        elif s.account_age_days < p.young_account_days:
-            reasons.append(Reason("young_account", 1.0, f"Account {s.account_age_days:.0f} days old when seen"))
 
     # One message that happens to match the crowd ("is the stream late?") is not a pattern; require repeats.
     if s.clustered_msgs >= p.min_clustered_msgs and s.cluster_share >= 0.5:
@@ -100,5 +101,64 @@ def score_author(s: AuthorSignals, p: AnalysisParams) -> ScoreResult:
 
     if s.mod_actions > 0:
         reasons.append(Reason("moderated", 1.0, f"{s.mod_actions} messages deleted or bans by moderators"))
+
+    if s.stream_chars >= 2 * p.volume_min_chars and s.stream_chars_ratio >= p.volume_heavy_ratio:
+        reasons.append(
+            Reason(
+                "heavy_volume",
+                2.0,
+                f"Posted {s.stream_chars:,} characters in one stream, {s.stream_chars_ratio:.0f}x the median account",
+            )
+        )
+    elif s.stream_chars >= p.volume_min_chars and s.stream_chars_ratio >= p.volume_ratio:
+        reasons.append(
+            Reason(
+                "high_volume",
+                1.0,
+                f"Posted {s.stream_chars:,} characters in one stream, {s.stream_chars_ratio:.0f}x the median account",
+            )
+        )
+
+    if s.fast_long_msgs >= p.paste_min_msgs:
+        speed = f", median {s.median_fast_cps:.0f} chars/s" if s.median_fast_cps else ""
+        heavy = s.fast_long_msgs >= p.paste_heavy_msgs
+        reasons.append(
+            Reason(
+                "pasted_heavy" if heavy else "pasted",
+                2.5 if heavy else 1.5,
+                f"{s.fast_long_msgs} of {s.long_msgs} long messages arrived faster than typing allows "
+                f"(over {p.max_typing_cps:g} chars/s since its previous message{speed})",
+            )
+        )
+
+    if s.self_repeats >= p.self_repeat_min:
+        reasons.append(
+            Reason("self_repeat", 1.5, f"Reposted its own messages {s.self_repeats}x (same or nearly the same text)")
+        )
+
+    if s.long_msgs >= p.style_min_long_msgs and s.polished_msgs / s.long_msgs >= p.polished_share:
+        reasons.append(
+            Reason(
+                "polished_prose",
+                1.0,
+                f"{s.polished_msgs} of {s.long_msgs} long messages are polished prose: capitalized, punctuated, "
+                "no slang, emoji or casual spelling",
+            )
+        )
+
+    if s.em_dash_msgs >= p.em_dash_min_msgs:
+        reasons.append(
+            Reason("em_dashes", 1.0, f"{s.em_dash_msgs} messages put em-dashes between words, common in AI-written text")
+        )
+
+    # Account age says little on its own (plenty of real viewers have new accounts), so it only adds weight
+    # to an account that already shows a behavior signal. A channel that has since disappeared always counts.
+    if s.missing:
+        reasons.append(Reason("missing_account", 1.5, "Channel no longer returned by the API (terminated or hidden)"))
+    elif reasons and s.account_age_days is not None:
+        if s.account_age_days < 7:
+            reasons.append(Reason("very_young_account", 1.5, f"Account {s.account_age_days:.0f} days old when seen"))
+        elif s.account_age_days < p.young_account_days:
+            reasons.append(Reason("young_account", 1.0, f"Account {s.account_age_days:.0f} days old when seen"))
 
     return ScoreResult(score=round(sum(r.weight for r in reasons), 2), reasons=reasons)
