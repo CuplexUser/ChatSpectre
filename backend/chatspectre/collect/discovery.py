@@ -1,0 +1,139 @@
+"""Find live, upcoming and past streams for tracked channels.
+
+New video IDs come from the free RSS feed; their live status comes from videos.list (1 unit per 50 IDs).
+Older streams are paged in from the uploads playlist on request.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from typing import Any
+
+import feedparser
+import httpx
+
+from ..db import transaction, utcnow
+from .youtube_api import YouTubeApi, parse_channel_input
+
+log = logging.getLogger(__name__)
+
+RSS_URL = "https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"
+
+
+def add_channel(conn: sqlite3.Connection, api: YouTubeApi, value: str) -> dict[str, Any]:
+    ref = parse_channel_input(value)
+    item = api.resolve_channel(ref)
+    if not item:
+        raise ValueError(f"No channel found for {value!r}")
+    snippet = item.get("snippet", {})
+    uploads = item.get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads")
+    thumbs = snippet.get("thumbnails", {})
+    thumb = (thumbs.get("default") or thumbs.get("medium") or {}).get("url")
+    conn.execute(
+        """INSERT INTO channels(channel_id, handle, title, thumbnail_url, uploads_playlist, tracked, added_at)
+           VALUES(?, ?, ?, ?, ?, 1, ?)
+           ON CONFLICT(channel_id) DO UPDATE SET
+             handle = excluded.handle, title = excluded.title, thumbnail_url = excluded.thumbnail_url,
+             uploads_playlist = excluded.uploads_playlist, tracked = 1""",
+        (item["id"], snippet.get("customUrl") or ref.handle, snippet.get("title"), thumb, uploads, utcnow()),
+    )
+    return dict(conn.execute("SELECT * FROM channels WHERE channel_id = ?", (item["id"],)).fetchone())
+
+
+def fetch_rss_video_ids(channel_id: str) -> list[str]:
+    resp = httpx.get(RSS_URL.format(channel_id=channel_id), timeout=20)
+    resp.raise_for_status()
+    feed = feedparser.parse(resp.text)
+    return [entry.get("yt_videoid") for entry in feed.entries if entry.get("yt_videoid")]
+
+
+def classify_live_status(video: dict[str, Any]) -> str:
+    broadcast = video.get("snippet", {}).get("liveBroadcastContent", "none")
+    details = video.get("liveStreamingDetails")
+    if broadcast in ("live", "upcoming"):
+        return broadcast
+    if details and details.get("actualEndTime"):
+        return "completed"
+    if details and details.get("actualStartTime"):
+        return "live"
+    return "none"
+
+
+def upsert_videos(conn: sqlite3.Connection, channel_id: str, videos: list[dict[str, Any]]) -> int:
+    now = utcnow()
+    with transaction(conn):
+        for video in videos:
+            snippet = video.get("snippet", {})
+            details = video.get("liveStreamingDetails") or {}
+            conn.execute(
+                """INSERT INTO streams(video_id, channel_id, title, description, published_at, live_status,
+                                       scheduled_start, actual_start, actual_end, updated_at)
+                   VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(video_id) DO UPDATE SET
+                     title = excluded.title, description = excluded.description,
+                     live_status = excluded.live_status, scheduled_start = excluded.scheduled_start,
+                     actual_start = excluded.actual_start, actual_end = excluded.actual_end,
+                     updated_at = excluded.updated_at""",
+                (
+                    video["id"],
+                    channel_id,
+                    snippet.get("title"),
+                    snippet.get("description"),
+                    snippet.get("publishedAt"),
+                    classify_live_status(video),
+                    details.get("scheduledStartTime"),
+                    details.get("actualStartTime"),
+                    details.get("actualEndTime"),
+                    now,
+                ),
+            )
+    return len(videos)
+
+
+def _update_in_chunks(conn: sqlite3.Connection, api: YouTubeApi, channel_id: str, ids: list[str]) -> int:
+    total = 0
+    for start in range(0, len(ids), 50):
+        total += upsert_videos(conn, channel_id, api.videos(ids[start : start + 50]))
+    return total
+
+
+def refresh_channel(conn: sqlite3.Connection, api: YouTubeApi, channel_id: str) -> int:
+    """Pick up new videos from RSS and re-check every stream that has not finished yet."""
+    try:
+        rss_ids = fetch_rss_video_ids(channel_id)
+    except Exception as exc:  # RSS is best-effort; status re-checks still run
+        log.warning("RSS fetch failed for %s: %s", channel_id, exc)
+        rss_ids = []
+    known = {
+        row["video_id"]: row["live_status"]
+        for row in conn.execute("SELECT video_id, live_status FROM streams WHERE channel_id = ?", (channel_id,))
+    }
+    to_check = [vid for vid in rss_ids if vid not in known]
+    to_check += [vid for vid, status in known.items() if status in ("live", "upcoming")]
+    to_check = list(dict.fromkeys(to_check))
+    count = _update_in_chunks(conn, api, channel_id, to_check)
+    conn.execute("UPDATE channels SET last_polled_at = ? WHERE channel_id = ?", (utcnow(), channel_id))
+    return count
+
+
+def backfill_channel(conn: sqlite3.Connection, api: YouTubeApi, channel_id: str, pages: int = 1) -> int:
+    """Load older uploads (50 per page) from the channel's uploads playlist."""
+    row = conn.execute(
+        "SELECT uploads_playlist, backfill_token FROM channels WHERE channel_id = ?", (channel_id,)
+    ).fetchone()
+    if not row or not row["uploads_playlist"]:
+        raise ValueError("Channel has no uploads playlist")
+    token = row["backfill_token"]
+    if token == "END":
+        return 0
+    total = 0
+    for _ in range(pages):
+        ids, token = api.playlist_items(row["uploads_playlist"], token)
+        total += _update_in_chunks(conn, api, channel_id, ids)
+        if not token:
+            break
+    conn.execute(
+        "UPDATE channels SET backfill_token = ? WHERE channel_id = ?", (token or "END", channel_id)
+    )
+    return total

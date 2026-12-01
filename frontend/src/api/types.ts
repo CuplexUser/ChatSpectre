@@ -1,0 +1,267 @@
+// Response shapes of the FastAPI backend (backend/chatspectre/api).
+
+export type LiveStatus = "upcoming" | "live" | "completed" | "none";
+export type RecordState = "none" | "queued" | "recording" | "stopping" | "done" | "error" | "stopped";
+
+export interface Channel {
+  channel_id: string;
+  handle: string | null;
+  title: string | null;
+  thumbnail_url: string | null;
+  uploads_playlist: string | null;
+  tracked: number;
+  backfill_token: string | null;
+  added_at: string;
+  last_polled_at: string | null;
+  n_streams: number;
+  n_live: number;
+  n_upcoming: number;
+  n_recorded: number;
+  n_messages: number;
+}
+
+export interface Stream {
+  video_id: string;
+  channel_id: string;
+  channel_title: string;
+  title: string | null;
+  published_at: string | null;
+  live_status: LiveStatus;
+  scheduled_start: string | null;
+  actual_start: string | null;
+  actual_end: string | null;
+  record_state: RecordState;
+  record_error: string | null;
+  record_mode: "live" | "replay" | null;
+  msg_count: number;
+  updated_at: string | null;
+}
+
+export interface Chapter {
+  id: number;
+  video_id: string;
+  start_ms: number;
+  end_ms: number | null;
+  label: string;
+  source: "manual" | "description";
+}
+
+export interface StreamDetail extends Stream {
+  description: string | null;
+  n_authors: number;
+  n_flagged_authors: number;
+  duration_ms: number | null;
+  n_mod_events: number;
+  chapters: Chapter[];
+  description_chapters: number;
+}
+
+export interface TimelineBucket {
+  t_ms: number;
+  total: number;
+  flagged: number;
+  authors: number;
+}
+
+export interface Timeline {
+  bucket_s: number;
+  run_id: number | null;
+  buckets: TimelineBucket[];
+}
+
+export interface StreamMessage {
+  message_id: string;
+  author_id: string;
+  display_name: string;
+  raw_text: string;
+  ts_us: number;
+  offset_ms: number | null;
+  msg_type: string;
+  score: number | null;
+  deleted: number;
+}
+
+export interface PeriEvent {
+  chapters_used: number;
+  bin_ms: number[];
+  joins: number[];
+  leaves: number[];
+}
+
+export interface Reason {
+  rule: string;
+  weight: number;
+  detail: string;
+}
+
+export interface AuthorFeatures {
+  run_id: number;
+  author_id: string;
+  msg_count: number;
+  rate_per_min: number | null;
+  iat_median_s: number | null;
+  iat_cv: number | null;
+  burst_max: number | null;
+  account_age_days: number | null;
+  streams_seen: number;
+  channels_seen: number;
+  cluster_share: number;
+  cluster_count: number;
+  topic_join_ratio: number | null;
+  topic_joins: number;
+  mod_actions: number;
+  score: number;
+  reasons: Reason[];
+}
+
+export interface AuthorRow extends AuthorFeatures {
+  display_name: string;
+  created_at: string | null;
+  subscriber_count: number | null;
+  subs_hidden: number | null;
+  missing: number;
+}
+
+export interface Page<T> {
+  run_id: number;
+  total: number;
+  items: T[];
+  flag_score?: number;
+}
+
+export interface Author {
+  author_id: string;
+  display_name: string;
+  first_seen: string | null;
+  created_at: string | null;
+  subscriber_count: number | null;
+  subs_hidden: number | null;
+  video_count: number | null;
+  view_count: number | null;
+  missing: number;
+  enriched_at: string | null;
+}
+
+export interface AuthorStream {
+  video_id: string;
+  title: string | null;
+  channel_id: string;
+  channel_title: string;
+  actual_start: string | null;
+  n_msgs: number;
+  first_ms: number | null;
+  last_ms: number | null;
+  duration_ms: number | null;
+}
+
+export interface AuthorDetail {
+  author: Author;
+  run_id: number | null;
+  flag_score: number;
+  features: AuthorFeatures | null;
+  streams: AuthorStream[];
+  iat_histogram: { upper_s: number | null; count: number }[];
+  clusters: {
+    cluster_id: number;
+    exemplar_text: string;
+    n_authors: number;
+    n_streams: number;
+    n_channels: number;
+    author_msgs: number;
+  }[];
+  messages: {
+    message_id: string;
+    video_id: string;
+    stream_title: string | null;
+    raw_text: string;
+    ts_us: number;
+    offset_ms: number | null;
+    deleted: number;
+  }[];
+}
+
+export interface Cluster {
+  cluster_id: number;
+  run_id: number;
+  size: number;
+  n_messages: number;
+  n_authors: number;
+  n_streams: number;
+  n_channels: number;
+  exemplar_text: string;
+}
+
+export interface ClusterDetail {
+  cluster: Cluster;
+  flag_score: number;
+  variants: { text_id: number; norm_text: string; n_messages: number; n_authors: number }[];
+  messages: {
+    message_id: string;
+    author_id: string;
+    display_name: string;
+    video_id: string;
+    stream_title: string | null;
+    channel_id: string;
+    channel_title: string;
+    raw_text: string;
+    ts_us: number;
+    offset_ms: number | null;
+    score: number | null;
+  }[];
+}
+
+export interface ChannelOverlap {
+  run_id: number;
+  channels: { channel_id: string; title: string; n_authors: number }[];
+  shared: number[][];
+  jaccard: number[][];
+}
+
+export interface CrossChannelAuthor {
+  author_id: string;
+  display_name: string;
+  channels_seen: number;
+  streams_seen: number;
+  msg_count: number;
+  score: number;
+  reasons: Reason[];
+  channel_titles: string | null;
+}
+
+export interface AnalysisRun {
+  run_id: number;
+  started_at: string;
+  finished_at: string | null;
+  params: Record<string, number>;
+  status: "running" | "done" | "error";
+  error: string | null;
+  summary: Record<string, number> | null;
+}
+
+export interface Stats {
+  channels: number;
+  streams: number;
+  live: number;
+  messages: number;
+  authors: number;
+  authors_unenriched: number;
+  worker_alive: boolean;
+  worker_beat_at: string | null;
+  recorders: { video_id: string; mode: string; inserted: number }[];
+  quota_used_today: number;
+  api_key_configured: boolean;
+  latest_run_id: number | null;
+  flagged: number;
+  flag_score: number;
+}
+
+export interface Job {
+  id: number;
+  kind: string;
+  payload: string;
+  state: "pending" | "running" | "done" | "error";
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+}
