@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS channels (
     thumbnail_url     TEXT,
     uploads_playlist  TEXT,
     tracked           INTEGER NOT NULL DEFAULT 1,
-    backfill_token    TEXT,
+    backfill_token    TEXT,             -- next page of the uploads playlist; END when done
+    live_backfill_token TEXT,           -- next page of the live-streams playlist; END when done, NONE if absent
     added_at          TEXT NOT NULL,
     last_polled_at    TEXT
 );
@@ -218,6 +219,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 
 # Columns added after the first release, as (table, column, type). init_db adds any that an older DB lacks.
 ADDED_COLUMNS = [
+    ("channels", "live_backfill_token", "TEXT"),
     ("author_features", "total_chars", "INTEGER"),
     ("author_features", "stream_chars_ratio", "REAL"),
     ("author_features", "long_msgs", "INTEGER"),

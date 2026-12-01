@@ -11,6 +11,7 @@ export interface Channel {
   uploads_playlist: string | null;
   tracked: number;
   backfill_token: string | null;
+  live_backfill_token: string | null;
   added_at: string;
   last_polled_at: string | null;
   n_streams: number;

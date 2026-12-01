@@ -17,6 +17,7 @@ import { DataGrid, type GridColDef } from "@mui/x-data-grid";
 import { Link as RouterLink } from "react-router";
 import {
   useAddChannel,
+  olderStreamsLoaded,
   useBackfillChannel,
   useChannels,
   useDeleteChannel,
@@ -107,11 +108,11 @@ export function ChannelsPage() {
               <RefreshIcon fontSize="small" />
             </IconButton>
           </Tooltip>
-          <Tooltip title={row.backfill_token === "END" ? "All older uploads loaded" : "Load 50 older uploads"}>
+          <Tooltip title={olderStreamsLoaded(row) ? "All older streams loaded" : "Load 50 older streams"}>
             <span>
               <IconButton
                 size="small"
-                disabled={row.backfill_token === "END"}
+                disabled={olderStreamsLoaded(row)}
                 onClick={() => backfill.mutate({ channelId: row.channel_id, pages: 1 })}
               >
                 <HistoryIcon fontSize="small" />

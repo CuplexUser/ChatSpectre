@@ -1,7 +1,8 @@
 """Find live, upcoming and past streams for tracked channels.
 
 New video IDs come from the free RSS feed; their live status comes from videos.list (1 unit per 50 IDs).
-Older streams are paged in from the uploads playlist on request.
+The feed only lists the 15 newest uploads, so older streams are paged in on request from the channel's
+live-streams playlist (only streams, 50 per page), or from the full uploads playlist when a channel has none.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import feedparser
 import httpx
 
 from ..db import transaction, utcnow
-from .youtube_api import YouTubeApi, parse_channel_input
+from .youtube_api import YouTubeApi, YouTubeApiError, parse_channel_input
 
 log = logging.getLogger(__name__)
 
@@ -117,23 +118,47 @@ def refresh_channel(conn: sqlite3.Connection, api: YouTubeApi, channel_id: str) 
     return count
 
 
-def backfill_channel(conn: sqlite3.Connection, api: YouTubeApi, channel_id: str, pages: int = 1) -> int:
-    """Load older uploads (50 per page) from the channel's uploads playlist."""
-    row = conn.execute(
-        "SELECT uploads_playlist, backfill_token FROM channels WHERE channel_id = ?", (channel_id,)
-    ).fetchone()
-    if not row or not row["uploads_playlist"]:
-        raise ValueError("Channel has no uploads playlist")
-    token = row["backfill_token"]
+def live_playlist_id(channel_id: str) -> str | None:
+    """YouTube's automatic playlist of a channel's live streams (past, current and scheduled): UC... -> UULV..."""
+    return "UULV" + channel_id[2:] if channel_id.startswith("UC") else None
+
+
+_TOKEN_COLUMNS = {"live_backfill_token", "backfill_token"}
+
+
+def _page_playlist(
+    conn: sqlite3.Connection, api: YouTubeApi, channel_id: str, playlist_id: str, token_column: str, pages: int
+) -> int:
+    assert token_column in _TOKEN_COLUMNS
+    token = conn.execute(f"SELECT {token_column} FROM channels WHERE channel_id = ?", (channel_id,)).fetchone()[0]
     if token == "END":
         return 0
     total = 0
     for _ in range(pages):
-        ids, token = api.playlist_items(row["uploads_playlist"], token)
+        ids, token = api.playlist_items(playlist_id, token)
         total += _update_in_chunks(conn, api, channel_id, ids)
         if not token:
             break
-    conn.execute(
-        "UPDATE channels SET backfill_token = ? WHERE channel_id = ?", (token or "END", channel_id)
-    )
+    conn.execute(f"UPDATE channels SET {token_column} = ? WHERE channel_id = ?", (token or "END", channel_id))
     return total
+
+
+def backfill_channel(conn: sqlite3.Connection, api: YouTubeApi, channel_id: str, pages: int = 1) -> int:
+    """Load older streams, 50 per page. Each page costs 2 quota units (playlistItems + videos)."""
+    row = conn.execute(
+        "SELECT uploads_playlist, live_backfill_token FROM channels WHERE channel_id = ?", (channel_id,)
+    ).fetchone()
+    if not row:
+        raise ValueError(f"Unknown channel {channel_id}")
+    live = live_playlist_id(channel_id)
+    if live and row["live_backfill_token"] != "NONE":
+        try:
+            return _page_playlist(conn, api, channel_id, live, "live_backfill_token", pages)
+        except YouTubeApiError as exc:
+            if "HTTP 404" not in str(exc):
+                raise
+            log.info("%s has no live-streams playlist; paging through all uploads instead", channel_id)
+            conn.execute("UPDATE channels SET live_backfill_token = 'NONE' WHERE channel_id = ?", (channel_id,))
+    if not row["uploads_playlist"]:
+        raise ValueError("Channel has no uploads playlist")
+    return _page_playlist(conn, api, channel_id, row["uploads_playlist"], "backfill_token", pages)

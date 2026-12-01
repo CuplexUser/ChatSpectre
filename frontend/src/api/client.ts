@@ -206,6 +206,10 @@ export const useDeleteChannel = () =>
 export const useRefreshChannel = () =>
   useAction((channelId: string) => api(`/api/channels/${channelId}/refresh`, { method: "POST" }), [["jobs"]]);
 
+/** True once every older stream of the channel has been loaded (live-streams playlist, or uploads as fallback). */
+export const olderStreamsLoaded = (c: Channel) =>
+  c.live_backfill_token === "END" || (c.live_backfill_token === "NONE" && c.backfill_token === "END");
+
 export const useBackfillChannel = () =>
   useAction(
     ({ channelId, pages }: { channelId: string; pages: number }) =>

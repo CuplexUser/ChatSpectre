@@ -126,6 +126,8 @@ class Recorder(threading.Thread):
     """Records one stream on its own thread, flushing to the DB in small batches."""
 
     MAX_LIVE_RETRIES = 20
+    # YouTube sometimes answers with a one-off bot-check page ("Unable to parse initial video data"); retry past it.
+    MAX_REPLAY_RETRIES = 4
 
     def __init__(self, video_id: str, source: ChatSource | None = None, db_path: Path | None = None) -> None:
         super().__init__(name=f"rec-{video_id}", daemon=True)
@@ -163,7 +165,7 @@ class Recorder(threading.Thread):
                 attempts += 1
                 error = f"{type(exc).__name__}: {exc}"
                 log.warning("Recorder %s error (attempt %d): %s", self.video_id, attempts, error)
-                limit = self.MAX_LIVE_RETRIES if self.mode == "live" else 2
+                limit = self.MAX_LIVE_RETRIES if self.mode == "live" else self.MAX_REPLAY_RETRIES
                 if attempts >= limit or type(exc).__name__ in PERMANENT_ERRORS:
                     final_state = "error"
                     break

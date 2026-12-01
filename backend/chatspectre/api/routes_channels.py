@@ -53,6 +53,8 @@ def create_channel(body: ChannelIn, conn: Conn) -> dict:
     finally:
         api.close()
     enqueue_job(conn, "refresh", json.dumps({"channel_id": channel["channel_id"]}))
+    # The RSS feed only has the newest 15 uploads; load the 50 most recent streams straight away.
+    enqueue_job(conn, "backfill", json.dumps({"channel_id": channel["channel_id"], "pages": 1}))
     return channel
 
 
