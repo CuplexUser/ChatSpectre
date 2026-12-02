@@ -157,9 +157,16 @@ const RULE_LABELS: Record<string, string> = {
   pasted_heavy: "pasted a lot",
   pasted: "pasted",
   self_repeat: "self-repeats",
+  script_cycle: "repeating script",
+  script_rotation: "rotates canned msgs",
+  ignores_replies: "ignores replies",
+  converses: "converses",
   polished_prose: "polished prose",
   em_dashes: "em-dashes",
 };
+
+/** "+2" or "−1.5": weights can be negative for rules that make a real person more likely. */
+export const fmtWeight = (w: number) => (w < 0 ? `−${Math.abs(w)}` : `+${w}`);
 
 /** Rule chips. In table cells pass `max` and `nowrap` so the row height stays fixed; the full list is in tooltips. */
 export function ReasonChips({ reasons, max, nowrap }: { reasons: Reason[]; max?: number; nowrap?: boolean }) {
@@ -167,8 +174,13 @@ export function ReasonChips({ reasons, max, nowrap }: { reasons: Reason[]; max?:
   return (
     <Stack direction="row" sx={{ flexWrap: nowrap ? "nowrap" : "wrap", gap: 0.5, overflow: "hidden", minWidth: 0 }}>
       {shown.map((r) => (
-        <Tooltip key={r.rule} title={`${r.detail} (+${r.weight})`}>
-          <Chip size="small" variant="outlined" label={RULE_LABELS[r.rule] ?? r.rule} />
+        <Tooltip key={r.rule} title={`${r.detail} (${fmtWeight(r.weight)})`}>
+          <Chip
+            size="small"
+            variant="outlined"
+            color={r.weight < 0 ? "success" : "default"}
+            label={r.weight < 0 ? `${RULE_LABELS[r.rule] ?? r.rule} ${fmtWeight(r.weight)}` : (RULE_LABELS[r.rule] ?? r.rule)}
+          />
         </Tooltip>
       ))}
       {max && reasons.length > max && (

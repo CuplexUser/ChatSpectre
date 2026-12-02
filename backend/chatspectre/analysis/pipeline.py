@@ -18,7 +18,7 @@ from .embeddings import Embedder, embed_missing, load_embeddings
 from .features import timing_features
 from ..collect.ingest import normalize_text, token_count
 from .scoring import AuthorSignals, score_author
-from .text_features import has_em_dash, is_polished, paste_stats, self_repeats
+from .text_features import has_em_dash, is_polished, label_repeats, mentioned_handles, paste_stats, repeat_stats
 from .topic_timing import joins_after_chapter, topic_context, topic_join_ratio
 
 log = logging.getLogger(__name__)
@@ -96,13 +96,20 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
     stream_channel: dict[str, str] = {}
     first_ts: dict[str, int] = {}
     stream_duration: dict[str, int] = defaultdict(int)
-    # (time s, length) per author per stream, for paste speed; characters per (author, stream) for volume.
-    sized: dict[str, dict[str, list[tuple[float, int]]]] = defaultdict(lambda: defaultdict(list))
-    chars: dict[tuple[str, str], int] = defaultdict(int)
-    repeat_candidates: dict[str, list[int]] = defaultdict(list)  # author -> long-enough text_ids in order
+    # (time s, length, text_id if long enough to judge repeats) per author per stream, in posting order.
+    posts: dict[str, dict[str, list[tuple[float, int, int | None]]]] = defaultdict(lambda: defaultdict(list))
     polished: dict[str, int] = defaultdict(int)
     em_dashes: dict[str, int] = defaultdict(int)
     text_tokens: dict[int, int] = {}
+    # Replies: an @handle in a message that belongs to another account in the data.
+    handle_owner = {
+        r["display_name"].lstrip("@").lower(): r["author_id"]
+        for r in conn.execute("SELECT author_id, display_name FROM authors WHERE display_name IS NOT NULL")
+    }
+    replies_sent: dict[str, int] = defaultdict(int)
+    reply_partners: dict[str, set[str]] = defaultdict(set)
+    replies_received: dict[str, int] = defaultdict(int)
+    repliers: dict[str, set[str]] = defaultdict(set)
 
     for r in rows:
         author, video = r["author_id"], r["video_id"]
@@ -114,21 +121,29 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
         if author not in first_ts or r["ts_us"] < first_ts[author]:
             first_ts[author] = r["ts_us"]
         raw = r["raw_text"] or ""
-        sized[author][video].append((r["ts_us"] / 1e6, len(raw)))
-        chars[(author, video)] += len(raw)
         if len(raw) >= p.long_msg_chars and is_polished(raw):
             polished[author] += 1
         if has_em_dash(raw):
             em_dashes[author] += 1
+        if "@" in raw:
+            targets = {handle_owner.get(h) for h in mentioned_handles(raw)} - {None, author}
+            if targets:
+                replies_sent[author] += 1
+                reply_partners[author] |= targets
+                for target in targets:
+                    replies_received[target] += 1
+                    repliers[target].add(author)
+        judged_tid = None
         if r["text_id"] is not None:
             tid = r["text_id"]
             if tid not in text_tokens:
                 text_tokens[tid] = token_count(normalize_text(raw))
             if text_tokens[tid] >= p.self_repeat_min_tokens:
-                repeat_candidates[author].append(tid)
+                judged_tid = tid
             author_texts[author].append(r["text_id"])
             text_authors[r["text_id"]].add(author)
             text_streams[r["text_id"]].add(video)
+        posts[author][video].append((r["ts_us"] / 1e6, len(raw), judged_tid))
 
     # 3. Paraphrase clusters, kept only when several distinct accounts share them.
     text_ids, mat = load_embeddings(conn, p.min_tokens)
@@ -206,7 +221,27 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
         if r["author_id"]:
             mod_counts[r["author_id"]] = r["n"]
 
-    # 7. Volume relative to each stream's typical account.
+    # 7. Repeats, paste speed and volume. Reposts of the account's own earlier text are labeled first, so that
+    # a catchphrase posted 20 times neither counts as 20 pastes nor as 20 messages' worth of writing.
+    repeat_labels: dict[str, list[list[int | None]]] = {}
+    paste_input: dict[str, list[list[tuple[float, int, bool]]]] = {}
+    chars: dict[tuple[str, str], int] = defaultdict(int)  # characters of distinct text per (author, stream)
+    for author, per_video in posts.items():
+        repeat_labels[author], paste_input[author] = [], []
+        for video, msgs in per_video.items():
+            labels = label_repeats([tid for _, _, tid in msgs], vector_of, p.self_repeat_similarity)
+            seen: set[int] = set()
+            stream_msgs = []
+            for (t, length, _), label in zip(msgs, labels):
+                is_copy = label is not None and label in seen
+                if label is not None:
+                    seen.add(label)
+                if not is_copy:
+                    chars[(author, video)] += length
+                stream_msgs.append((t, length, not is_copy))
+            repeat_labels[author].append(labels)
+            paste_input[author].append(stream_msgs)
+
     stream_author_chars: dict[str, list[int]] = defaultdict(list)
     for (_, video), n in chars.items():
         stream_author_chars[video].append(n)
@@ -233,7 +268,8 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
             age = max(0.0, (first_ts[author] / 1e6 - created) / 86400)
         busiest = max(per_stream, key=lambda v: chars[(author, v)])
         stream_chars = chars[(author, busiest)]
-        ps = paste_stats(list(sized[author].values()), p.long_msg_chars, p.max_typing_cps)
+        ps = paste_stats(paste_input[author], p.long_msg_chars, p.max_typing_cps)
+        rs = repeat_stats(repeat_labels[author])
         n_polished = polished.get(author, 0)
         signals = AuthorSignals(
             msg_count=tf.msg_count,
@@ -255,7 +291,15 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
             long_msgs=ps.long_msgs,
             fast_long_msgs=ps.fast_long_msgs,
             median_fast_cps=ps.median_fast_cps,
-            self_repeats=self_repeats(repeat_candidates.get(author, []), vector_of, p.self_repeat_similarity),
+            repeats=rs.repeats,
+            repeated_texts=rs.repeated_texts,
+            max_repeats=rs.max_repeats,
+            rotating_repeats=rs.rotating_repeats,
+            ordered_repeats=rs.ordered_repeats,
+            replies_sent=replies_sent.get(author, 0),
+            reply_partners=len(reply_partners.get(author, ())),
+            replies_received=replies_received.get(author, 0),
+            repliers=len(repliers.get(author, ())),
             polished_msgs=n_polished,
             em_dash_msgs=em_dashes.get(author, 0),
         )
@@ -283,9 +327,17 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
                 signals.stream_chars_ratio,
                 ps.long_msgs,
                 ps.fast_long_msgs,
-                signals.self_repeats,
+                rs.repeats,
                 n_polished / ps.long_msgs if ps.long_msgs else None,
                 signals.em_dash_msgs,
+                rs.repeated_texts,
+                rs.rotating_repeats,
+                rs.ordered_repeats,
+                rs.max_repeats,
+                signals.replies_sent,
+                signals.reply_partners,
+                signals.replies_received,
+                signals.repliers,
                 result.score,
                 json.dumps([asdict(r) for r in result.reasons]),
             )
@@ -295,8 +347,10 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
             """INSERT INTO author_features(run_id, author_id, msg_count, rate_per_min, iat_median_s, iat_cv,
                    burst_max, account_age_days, streams_seen, channels_seen, cluster_share, cluster_count,
                    topic_join_ratio, topic_joins, mod_actions, total_chars, stream_chars_ratio, long_msgs,
-                   fast_long_msgs, self_repeats, polished_share, em_dash_msgs, score, reasons)
-               VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   fast_long_msgs, self_repeats, polished_share, em_dash_msgs, repeated_texts, rotating_repeats,
+                   ordered_repeats, max_repeats, replies_sent, reply_partners, replies_received, repliers,
+                   score, reasons)
+               VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             feature_rows,
         )
 

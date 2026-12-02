@@ -80,6 +80,16 @@ export function AccountsPage() {
       valueFormatter: (v: number | null) => fmtNum(v),
     },
     {
+      field: "replies_received",
+      headerName: "Replies in/out",
+      description: "Replies other accounts sent to this one (@mentions), and replies it sent to others",
+      width: 120,
+      type: "number",
+      sortable: false,
+      valueFormatter: (_: unknown, row: AuthorRow) =>
+        row.replies_sent == null ? "–" : `${row.replies_received} / ${row.replies_sent}`,
+    },
+    {
       field: "fast_long_msgs",
       headerName: "Pasted",
       description: "Long messages that arrived faster than anyone can type since the account's previous message",

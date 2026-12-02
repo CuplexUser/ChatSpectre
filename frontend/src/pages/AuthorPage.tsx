@@ -18,7 +18,7 @@ import { BarChart } from "@mui/x-charts/BarChart";
 import { ScatterChart } from "@mui/x-charts/ScatterChart";
 import { Link as RouterLink, useParams } from "react-router";
 import { useAuthor } from "../api/client";
-import { Disclaimer, Loading, PageHeader, QueryError, ScoreChip, Section, StatTile } from "../components/common";
+import { Disclaimer, fmtWeight, Loading, PageHeader, QueryError, ScoreChip, Section, StatTile } from "../components/common";
 import { fmtAge, fmtDay, fmtNum, fmtOffset, fmtTimeUs, ytChannel, ytWatch } from "../lib/format";
 import { useViz } from "../modeContext";
 
@@ -88,6 +88,20 @@ export function AuthorPage() {
           value={f?.fast_long_msgs != null ? `${f.fast_long_msgs} / ${f.long_msgs ?? 0}` : "–"}
           hint="long messages faster than typing"
         />
+        <StatTile
+          label="Reposts"
+          value={f?.repeated_texts != null ? `${f.repeated_texts} texts` : "–"}
+          hint={
+            f?.repeated_texts
+              ? `${f.rotating_repeats ?? 0} rotated, ${f.ordered_repeats ?? 0} in order, max ${f.max_repeats}× one text`
+              : "reposts nothing"
+          }
+        />
+        <StatTile
+          label="Replies"
+          value={f?.replies_sent != null ? `${f.replies_received} in / ${f.replies_sent} out` : "–"}
+          hint={f?.replies_sent != null ? `from ${f.repliers} accounts, to ${f.reply_partners}` : undefined}
+        />
       </Box>
 
 
@@ -100,7 +114,7 @@ export function AuthorPage() {
           <List dense disablePadding>
             {f.reasons.map((r) => (
               <ListItem key={r.rule} disableGutters>
-                <ListItemText primary={r.detail} secondary={`${r.rule} · +${r.weight}`} />
+                <ListItemText primary={r.detail} secondary={`${r.rule} · ${fmtWeight(r.weight)}`} />
               </ListItem>
             ))}
           </List>

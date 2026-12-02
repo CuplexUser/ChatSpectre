@@ -119,6 +119,14 @@ export interface AuthorFeatures {
   self_repeats: number | null;
   polished_share: number | null;
   em_dash_msgs: number | null;
+  repeated_texts: number | null;
+  rotating_repeats: number | null;
+  ordered_repeats: number | null;
+  max_repeats: number | null;
+  replies_sent: number | null;
+  reply_partners: number | null;
+  replies_received: number | null;
+  repliers: number | null;
   score: number;
   reasons: Reason[];
 }

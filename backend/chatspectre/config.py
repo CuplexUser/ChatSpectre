@@ -48,9 +48,19 @@ class AnalysisParams:
     volume_min_chars: int = 1500  # characters in one stream before volume counts at all
     volume_ratio: float = 10.0  # ... and this many times the stream's median account
     volume_heavy_ratio: float = 25.0
+    # Repeats: only messages of this many words count, and near-identical texts count as one
     self_repeat_min_tokens: int = 6
     self_repeat_similarity: float = 0.9
-    self_repeat_min: int = 2
+    script_min_texts: int = 3  # different texts that must be reposted before it looks like a script
+    script_min_rotations: int = 3  # copies posted with other script lines in between (A..B..A)
+    script_min_ordered: int = 3  # recurring steps between script lines (A->B again), i.e. a fixed order
+
+    # Conversation
+    ignored_min_replies: int = 5  # replies received from others...
+    ignored_min_repliers: int = 3  # ...by this many accounts, while answering none
+    ignored_heavy_replies: int = 15
+    ignored_heavy_repliers: int = 8
+    converse_min_partners: int = 3  # replying to this many different accounts lowers the score
 
     # Writing style
     style_min_long_msgs: int = 5

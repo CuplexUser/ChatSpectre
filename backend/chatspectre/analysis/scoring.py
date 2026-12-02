@@ -32,7 +32,15 @@ class AuthorSignals:
     long_msgs: int = 0
     fast_long_msgs: int = 0
     median_fast_cps: float | None = None
-    self_repeats: int = 0
+    repeats: int = 0
+    repeated_texts: int = 0
+    max_repeats: int = 0
+    rotating_repeats: int = 0
+    ordered_repeats: int = 0
+    replies_sent: int = 0
+    reply_partners: int = 0
+    replies_received: int = 0
+    repliers: int = 0
     polished_msgs: int = 0
     em_dash_msgs: int = 0
 
@@ -131,10 +139,37 @@ def score_author(s: AuthorSignals, p: AnalysisParams) -> ScoreResult:
             )
         )
 
-    if s.self_repeats >= p.self_repeat_min:
-        reasons.append(
-            Reason("self_repeat", 1.5, f"Reposted its own messages {s.self_repeats}x (same or nearly the same text)")
-        )
+    # A person with a catchphrase reposts one line; a script cycles through several. Only the latter counts.
+    if s.repeated_texts >= p.script_min_texts and s.rotating_repeats >= p.script_min_rotations:
+        if s.ordered_repeats >= p.script_min_ordered:
+            reasons.append(
+                Reason(
+                    "script_cycle",
+                    3.0,
+                    f"Cycles through a script: {s.repeated_texts} different messages reposted, and the same sequence "
+                    f"comes back ({s.ordered_repeats} steps repeat in order)",
+                )
+            )
+        else:
+            reasons.append(
+                Reason(
+                    "script_rotation",
+                    2.0,
+                    f"Rotates {s.repeated_texts} different canned messages, reposting each after the others "
+                    f"({s.rotating_repeats} reposts)",
+                )
+            )
+
+    if s.replies_sent == 0 and s.msg_count >= p.min_msgs_for_iat:
+        heavy = s.replies_received >= p.ignored_heavy_replies and s.repliers >= p.ignored_heavy_repliers
+        if heavy or (s.replies_received >= p.ignored_min_replies and s.repliers >= p.ignored_min_repliers):
+            reasons.append(
+                Reason(
+                    "ignores_replies",
+                    2.0 if heavy else 1.0,
+                    f"{s.replies_received} replies from {s.repliers} accounts, never answered any",
+                )
+            )
 
     if s.long_msgs >= p.style_min_long_msgs and s.polished_msgs / s.long_msgs >= p.polished_share:
         reasons.append(
@@ -161,4 +196,8 @@ def score_author(s: AuthorSignals, p: AnalysisParams) -> ScoreResult:
         elif s.account_age_days < p.young_account_days:
             reasons.append(Reason("young_account", 1.0, f"Account {s.account_age_days:.0f} days old when seen"))
 
-    return ScoreResult(score=round(sum(r.weight for r in reasons), 2), reasons=reasons)
+    # Holding conversations with several people is what real viewers do and scripts rarely manage.
+    if reasons and s.reply_partners >= p.converse_min_partners:
+        reasons.append(Reason("converses", -1.5, f"Talks with others: replied to {s.reply_partners} different accounts"))
+
+    return ScoreResult(score=max(0.0, round(sum(r.weight for r in reasons), 2)), reasons=reasons)

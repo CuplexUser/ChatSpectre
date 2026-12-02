@@ -52,17 +52,24 @@ cd ../frontend && pnpm install
 
 ## Running
 
-Use three terminals:
+Start everything with one command from the repo root:
 
 ```sh
-# 1. API (http://127.0.0.1:8000, docs at /docs)
-cd backend && uv run uvicorn chatspectre.api.main:app --reload --port 8000
+start.cmd        # Windows (or double-click it)
+./start.sh       # macOS / Linux
+```
 
-# 2. Worker: discovery, recording, analysis jobs
-cd backend && uv run chatspectre-worker
+This starts the API (http://127.0.0.1:8000, docs at /docs), the worker (discovery, recording, analysis jobs) and
+the dashboard, shows their output in one window with a prefix per service, and opens http://localhost:5173 once
+everything is up. **Ctrl+C stops all three**, including their child processes, and the worker saves what it is
+recording first. Options: `--no-browser`, `--no-worker` (only browse data), `--api-port N`, `--web-port N`.
 
-# 3. Dashboard (http://localhost:5173)
-cd frontend && pnpm dev
+To run the parts separately, for example to restart only one of them while developing:
+
+```sh
+cd backend && uv run uvicorn chatspectre.api.main:app --reload --port 8000   # API
+cd backend && uv run chatspectre-worker                                       # worker
+cd frontend && pnpm dev                                                       # dashboard
 ```
 
 ### Workflow
@@ -83,7 +90,9 @@ page with the numbers behind it. Thresholds live in `AnalysisParams` in `backend
 |---|---|---|
 | pasted / pasted a lot | 1.5 / 2.5 | 3+ / 8+ long messages (80+ chars) arrive faster than 8 chars/s after the account's previous message |
 | high / heavy volume | 1.0 / 2.0 | 1,500+ / 3,000+ characters in one stream and 10× / 25× the stream's median account |
-| self-repeats | 1.5 | the account reposts its own message (same or nearly the same text) 2+ times |
+| repeating script | 3.0 | reposts 3+ different texts in rotation, and the same sequence comes back in order |
+| rotates canned msgs | 2.0 | reposts 3+ different texts in rotation (A…B…A), in no fixed order |
+| ignores replies | 1.0 / 2.0 | 5+ replies from 3+ accounts / 15+ from 8+, and never replies to anyone |
 | polished prose | 1.0 | 5+ long messages, 80%+ of them capitalized, punctuated, with no slang, emoji or casual spelling |
 | em-dashes | 1.0 | 2+ messages put an em-dash between words |
 | paraphrase-heavy / paraphrases | 2.0 / 1.0 | many of its messages are rewordings that 3+ accounts share |
@@ -94,6 +103,11 @@ page with the numbers behind it. Thresholds live in `AnalysisParams` in `backend
 | moderated | 1.0 | messages deleted or account banned while recording live |
 | account gone | 1.5 | the channel has been terminated or hidden |
 | young / brand-new account | 1.0 / 1.5 | under 60 / 7 days old, **only counted when a behavior rule above also fired** |
+| converses | −1.5 | replied to 3+ different accounts: real viewers talk to each other, scripts rarely do |
+
+Reposting a single catchphrase ("hit the like button") does not count: repeats only score when several different
+messages rotate. Reposts are also left out of the paste-speed and volume counts, and near-identical copies (a
+changed greeting, a typo fixed) count as the same text.
 
 ## Trying it without YouTube
 

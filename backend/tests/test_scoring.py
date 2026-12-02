@@ -42,8 +42,8 @@ def test_young_account_alone_adds_nothing():
 
 
 def test_young_account_amplifies_behavior():
-    s = AuthorSignals(msg_count=40, account_age_days=3, self_repeats=4)
-    assert {r.rule for r in score_author(s, P).reasons} == {"self_repeat", "very_young_account"}
+    s = AuthorSignals(msg_count=40, account_age_days=3, long_msgs=10, fast_long_msgs=4)
+    assert {r.rule for r in score_author(s, P).reasons} == {"pasted", "very_young_account"}
 
 
 def test_paster_profile_is_flagged():
@@ -56,12 +56,37 @@ def test_paster_profile_is_flagged():
         long_msgs=29,
         fast_long_msgs=17,
         median_fast_cps=19,
-        self_repeats=5,
+        repeats=6,
+        repeated_texts=6,
+        max_repeats=2,
+        rotating_repeats=5,
+        ordered_repeats=3,
         polished_msgs=25,
         em_dash_msgs=12,
+        replies_received=64,
+        repliers=20,
     )
     r = score_author(s, P)
     rules = {x.rule for x in r.reasons}
-    assert {"heavy_volume", "pasted_heavy", "self_repeat", "polished_prose", "em_dashes"} <= rules
+    assert {"heavy_volume", "pasted_heavy", "script_cycle", "polished_prose", "em_dashes", "ignores_replies"} <= rules
     assert "young_account" not in rules
     assert r.score >= P.flag_score
+
+
+def test_catchphrase_poster_who_converses_is_not_flagged():
+    # Reposts one "hit the like button" line all stream, but chats with several people.
+    s = AuthorSignals(
+        msg_count=41, repeats=26, repeated_texts=1, max_repeats=27, rotating_repeats=0,
+        stream_chars=900, stream_chars_ratio=6, replies_sent=6, reply_partners=5,
+    )
+    r = score_author(s, P)
+    assert r.score < P.flag_score
+    assert "script_rotation" not in {x.rule for x in r.reasons}
+
+
+def test_conversation_lowers_but_never_below_zero():
+    s = AuthorSignals(msg_count=30, n_iats=29, iat_cv=0.1, iat_median_s=30, reply_partners=4)
+    r = score_author(s, P)
+    assert [x.rule for x in r.reasons] == ["regular_timing", "converses"]
+    assert r.score == 0.5
+    assert score_author(AuthorSignals(msg_count=3, reply_partners=9), P).reasons == []  # nothing to lower

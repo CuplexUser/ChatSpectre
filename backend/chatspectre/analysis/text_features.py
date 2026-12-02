@@ -54,6 +54,14 @@ def has_em_dash(text: str) -> bool:
     return bool(_EM_DASH.search(text))
 
 
+_MENTION = re.compile(r"@([\w.\-]+)")
+
+
+def mentioned_handles(text: str) -> set[str]:
+    """Lowercased @handles mentioned in a message ("@toti5300, really?" -> {"toti5300"})."""
+    return {m.rstrip(".-").lower() for m in _MENTION.findall(text)}
+
+
 @dataclass
 class PasteStats:
     long_msgs: int
@@ -62,18 +70,20 @@ class PasteStats:
 
 
 def paste_stats(
-    messages_by_stream: Sequence[Sequence[tuple[float, int]]], long_chars: int, max_typing_cps: float
+    messages_by_stream: Sequence[Sequence[tuple[float, int, bool]]], long_chars: int, max_typing_cps: float
 ) -> PasteStats:
-    """`messages_by_stream` holds (time in seconds, message length) per stream, in posting order.
+    """`messages_by_stream` holds (time in seconds, message length, counted) per stream, in posting order.
 
     The time since the account's previous message is the most it can have spent typing the next one.
     A 180-character message nine seconds after the last one means 20 characters per second: pasted or generated.
+    Messages with counted=False (reposts of the account's own earlier text) still mark the previous message
+    but are not judged themselves: reposting a catchphrase is a different habit, scored separately.
     """
     long_msgs = 0
     fast_cps: list[float] = []
     for msgs in messages_by_stream:
-        for i, (t, length) in enumerate(msgs):
-            if length < long_chars:
+        for i, (t, length, counted) in enumerate(msgs):
+            if not counted or length < long_chars:
                 continue
             long_msgs += 1
             if i == 0:
@@ -86,23 +96,79 @@ def paste_stats(
     return PasteStats(long_msgs, len(fast_cps), float(np.median(finite)) if finite else None)
 
 
-def self_repeats(text_ids: Sequence[int], vectors: dict[int, np.ndarray], threshold: float) -> int:
-    """Messages that repeat one of the account's own earlier messages, exactly or nearly (cosine >= threshold).
+def label_repeats(text_ids: Sequence[int | None], vectors: dict[int, np.ndarray], threshold: float) -> list[int | None]:
+    """Label one stream's messages so that a message and its later copies share a label.
 
-    `text_ids` are the account's eligible (long enough) texts in posting order; `vectors` maps text_id to a
-    normalized embedding where one exists.
+    Copies are the same text, or nearly the same (embedding cosine >= threshold). `text_ids` holds None for
+    messages too short to judge; they get None.
     """
-    seen: list[int] = []
-    seen_vecs: list[np.ndarray] = []
-    repeats = 0
+    labels: list[int | None] = []
+    label_of_text: dict[int, int] = {}
+    label_vecs: list[np.ndarray] = []
+    vec_labels: list[int] = []
+    next_label = 0
     for tid in text_ids:
-        if tid in seen:
-            repeats += 1
+        if tid is None:
+            labels.append(None)
             continue
+        label = label_of_text.get(tid)
         vec = vectors.get(tid)
-        if vec is not None and seen_vecs and float(np.max(np.stack(seen_vecs) @ vec)) >= threshold:
-            repeats += 1
-        seen.append(tid)
-        if vec is not None:
-            seen_vecs.append(vec)
-    return repeats
+        if label is None and vec is not None and label_vecs:
+            sims = np.stack(label_vecs) @ vec
+            best = int(np.argmax(sims))
+            if sims[best] >= threshold:
+                label = vec_labels[best]
+        if label is None:
+            label, next_label = next_label, next_label + 1
+        if tid not in label_of_text:
+            label_of_text[tid] = label
+            if vec is not None:
+                label_vecs.append(vec)
+                vec_labels.append(label)
+        labels.append(label)
+    return labels
+
+
+@dataclass
+class RepeatStats:
+    repeats: int = 0  # messages that repeat one of the account's earlier messages in the same stream
+    repeated_texts: int = 0  # distinct texts posted more than once
+    max_repeats: int = 0  # most copies of a single text (a catchphrase shows up here)
+    rotating_repeats: int = 0  # copies posted after a *different* repeated text came in between (A..B..A)
+    ordered_repeats: int = 0  # steps from one repeated text to the next that already happened earlier (a script)
+
+
+def repeat_stats(labels_by_stream: Sequence[Sequence[int | None]]) -> RepeatStats:
+    """How an account repeats itself.
+
+    A person with a catchphrase posts the same line again and again (A A . A . A). A script posts several
+    canned messages in rotation (A . B C . A B C): every copy comes after other script lines, and the steps
+    from one line to the next (A->B, B->C) recur.
+    """
+    st = RepeatStats()
+    for labels in labels_by_stream:
+        counts: dict[int, int] = {}
+        for label in labels:
+            if label is not None:
+                counts[label] = counts.get(label, 0) + 1
+        repeated = {label for label, n in counts.items() if n > 1}
+        if not repeated:
+            continue
+        st.repeated_texts += len(repeated)
+        st.max_repeats = max(st.max_repeats, max(counts[label] for label in repeated))
+        script = [label for label in labels if label in repeated]
+        last_seen: dict[int, int] = {}
+        for i, label in enumerate(script):
+            if label in last_seen:
+                st.repeats += 1
+                if any(other != label for other in script[last_seen[label] + 1 : i]):
+                    st.rotating_repeats += 1
+            last_seen[label] = i
+        steps: set[tuple[int, int]] = set()
+        for a, b in zip(script, script[1:]):
+            if a == b:
+                continue
+            if (a, b) in steps:
+                st.ordered_repeats += 1
+            steps.add((a, b))
+    return st

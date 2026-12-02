@@ -19,6 +19,7 @@ dependencies = [
 dev = ["pytest>=8"]
 
 [project.scripts]
+chatspectre = "chatspectre.launcher:main"
 chatspectre-worker = "chatspectre.worker:main"
 
 [build-system]
