@@ -56,8 +56,8 @@ function RingCard({ ring, flagScore }: { ring: Ring; flagScore: number }) {
           <Chip key={c.channel_id} size="small" variant="outlined" label={c.title} />
         ))}
       </Stack>
-      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 5fr) minmax(0, 7fr)" }, gap: 3 }}>
-        <Box sx={{ minWidth: 0 }}>
+      <Stack sx={{ gap: 3 }}>
+        <Box sx={{ minWidth: 0, maxWidth: 760, overflowX: "auto" }}>
           <Typography variant="overline" sx={{ color: "text.secondary" }}>
             Members
           </Typography>
@@ -94,7 +94,7 @@ function RingCard({ ring, flagScore }: { ring: Ring; flagScore: number }) {
             </TableBody>
           </Table>
         </Box>
-        <Box sx={{ minWidth: 0 }}>
+        <Box sx={{ minWidth: 0, overflowX: "auto" }}>
           <Typography variant="overline" sx={{ color: "text.secondary" }}>
             Shared texts
           </Typography>
@@ -102,8 +102,8 @@ function RingCard({ ring, flagScore }: { ring: Ring; flagScore: number }) {
             <TableHead>
               <TableRow>
                 <TableCell>Text</TableCell>
-                <TableCell align="right">Accounts</TableCell>
-                <TableCell align="right">Times</TableCell>
+                <TableCell align="right" sx={{ width: 90 }}>Accounts</TableCell>
+                <TableCell align="right" sx={{ width: 70 }}>Times</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -125,7 +125,7 @@ function RingCard({ ring, flagScore }: { ring: Ring; flagScore: number }) {
             </TableBody>
           </Table>
         </Box>
-      </Box>
+      </Stack>
     </Section>
   );
 }
