@@ -1,6 +1,7 @@
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
 import Link from "@mui/material/Link";
 import List from "@mui/material/List";
 import ListItem from "@mui/material/ListItem";
@@ -17,7 +18,7 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import { BarChart } from "@mui/x-charts/BarChart";
 import { ScatterChart } from "@mui/x-charts/ScatterChart";
 import { Link as RouterLink, useParams } from "react-router";
-import { useAuthor } from "../api/client";
+import { useAuthor, useAuthorRing } from "../api/client";
 import { Disclaimer, fmtWeight, Loading, PageHeader, QueryError, ScoreChip, Section, StatTile } from "../components/common";
 import { fmtAge, fmtDay, fmtNum, fmtOffset, fmtTimeUs, ytChannel, ytWatch } from "../lib/format";
 import { useViz } from "../modeContext";
@@ -30,6 +31,7 @@ function iatLabel(upper: number | null, prev: number): string {
 export function AuthorPage() {
   const { authorId = "" } = useParams();
   const q = useAuthor(authorId);
+  const ring = useAuthorRing(authorId);
   const viz = useViz();
 
   if (q.isPending) return <Loading />;
@@ -121,6 +123,32 @@ export function AuthorPage() {
         )}
         <Disclaimer />
       </Section>
+
+      {ring.data && (
+        <Section
+          title={`Copy ring: ${ring.data.n_members} accounts posting ${ring.data.n_texts} of the same texts`}
+          actions={
+            <Link component={RouterLink} to={`/rings#ring-${ring.data.ring_id}`} variant="body2">
+              See the shared texts
+            </Link>
+          }
+        >
+          <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
+            {ring.data.members
+              .filter((m) => m.author_id !== author.author_id)
+              .map((m) => (
+                <Chip
+                  key={m.author_id}
+                  component={RouterLink}
+                  to={`/accounts/${m.author_id}`}
+                  clickable
+                  variant="outlined"
+                  label={`${m.display_name ?? m.author_id} · ${m.shared_texts} shared`}
+                />
+              ))}
+          </Stack>
+        </Section>
+      )}
 
       {typing.points.length > 0 && (
         <Section title="Message length vs time since the previous message">

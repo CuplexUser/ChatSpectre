@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import type {
   AnalysisRun,
   AuthorDetail,
@@ -11,12 +11,18 @@ import type {
   CrossChannelAuthor,
   Job,
   Page,
+  ParamValues,
   PeriEvent,
+  Rescore,
+  Ring,
+  Rings,
   Stats,
   Stream,
   StreamDetail,
   StreamMessage,
   Timeline,
+  TuningMeta,
+  TuningSignals,
 } from "./types";
 
 export class ApiError extends Error {
@@ -167,6 +173,32 @@ export const useRuns = () =>
     refetchInterval: (query) => (query.state.data?.some((r) => r.status === "running") ? 2000 : 15000),
   });
 
+export const useRings = () =>
+  useQuery({ queryKey: ["rings"], queryFn: get<Rings>("/api/rings"), retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 2 });
+
+export const useAuthorRing = (authorId: string) =>
+  useQuery({ queryKey: ["author-ring", authorId], queryFn: get<Ring | null>(`/api/authors/${authorId}/ring`) });
+
+export const useTuning = () =>
+  useQuery({ queryKey: ["tuning"], queryFn: get<TuningMeta>("/api/tuning"), retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 2 });
+
+export const useTuningSignals = (runId: number | undefined) =>
+  useQuery({
+    queryKey: ["tuning-signals", runId],
+    queryFn: get<TuningSignals>("/api/tuning/signals", { run_id: runId }),
+    enabled: runId !== undefined,
+    staleTime: Infinity,
+  });
+
+export const useRescore = (runId: number | undefined, params: Partial<ParamValues>) =>
+  useQuery({
+    queryKey: ["rescore", runId, params],
+    queryFn: () => api<Rescore>("/api/tuning/rescore", { method: "POST", json: { run_id: runId, params } }),
+    enabled: runId !== undefined,
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+  });
+
 export const useDefaultParams = () =>
   useQuery({ queryKey: ["defaults"], queryFn: get<Record<string, number>>("/api/analysis/defaults") });
 
@@ -250,9 +282,9 @@ export const useChaptersFromDescription = (videoId: string) =>
 
 export const useStartRun = () =>
   useAction(
-    (params: Record<string, number>) =>
+    (params: Record<string, unknown>) =>
       api<{ run_id: number }>("/api/analysis/runs", { method: "POST", json: { params } }),
-    [["runs"], ["jobs"]],
+    [["runs"], ["jobs"], ["tuning"], ["rings"]],
   );
 
 export const useEnrich = () =>

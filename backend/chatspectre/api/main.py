@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from ..config import settings
 from ..db import connect, init_db
-from . import routes_analysis, routes_channels, routes_streams
+from . import routes_analysis, routes_channels, routes_streams, routes_tuning
 
 
 @asynccontextmanager
@@ -30,6 +30,7 @@ app.add_middleware(
 app.include_router(routes_channels.router)
 app.include_router(routes_streams.router)
 app.include_router(routes_analysis.router)
+app.include_router(routes_tuning.router)
 
 
 @app.get("/api/health")

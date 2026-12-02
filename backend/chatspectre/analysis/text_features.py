@@ -58,7 +58,7 @@ _MENTION = re.compile(r"@([\w.\-]+)")
 
 
 def mentioned_handles(text: str) -> set[str]:
-    """Lowercased @handles mentioned in a message ("@toti5300, really?" -> {"toti5300"})."""
+    """Lowercased @handles mentioned in a message ("@viewer1234, really?" -> {"viewer1234"})."""
     return {m.rstrip(".-").lower() for m in _MENTION.findall(text)}
 
 
@@ -203,3 +203,64 @@ def is_continuation(
     first = text.lstrip()[:1]
     starts_mid = bool(first) and (first.islower() or first in "•-–—,;")
     return starts_mid or prev_text.rstrip()[-1:] not in _SENTENCE_END
+
+
+def max_chars_in_window(msgs: Sequence[tuple[float, int]], window_s: float, min_msgs: int = 1) -> int:
+    """Most characters posted within `window_s` seconds by at least `min_msgs` messages (a burst).
+
+    `msgs` are (time s, length) pairs in time order.
+    """
+    best = total = start = 0
+    for end, (t, length) in enumerate(msgs):
+        total += length
+        while t - msgs[start][0] > window_s:
+            total -= msgs[start][1]
+            start += 1
+        if end - start + 1 >= min_msgs:
+            best = max(best, total)
+    return best
+
+
+# "they*", "*their", "and*": a lone word fixing a typo in the message just sent.
+_CORRECTION = re.compile(r"^\s*(?:\*[\w'’\-]{1,24}|[\w'’\-]{1,24}\*)\s*$")
+
+
+def is_self_correction(text: str, prev_t: float | None, t: float, max_gap_s: float = 60) -> bool:
+    """A typo correction posted right after the account's own previous message: something a person does."""
+    return prev_t is not None and t - prev_t <= max_gap_s and bool(_CORRECTION.match(text))
+
+
+_KEY_SQUEEZE = re.compile(r"(.)\1+")
+_WORD = re.compile(r"[a-z0-9']+")
+
+
+def ring_key(norm_text: str, min_words: int) -> str | None:
+    """Key for spotting the same text posted by different accounts, or None when the text is too generic.
+
+    The key is the words alone, with letter stretching squeezed, so "kiev in threeee days" with two laughing emoji
+    and "kiev in threee days" with one match. Emoji don't count as words, so emoji-only spam and two-word reactions
+    never tie accounts together.
+    """
+    words = _WORD.findall(_SHORTCODE.sub(" ", norm_text))
+    if len(words) < min_words:
+        return None
+    return _KEY_SQUEEZE.sub(r"\1", " ".join(words))
+
+
+_AUTO_SUFFIX = re.compile(r"-[a-z0-9]{3,5}$")  # YouTube adds "-f6z1o" when a chosen handle is taken
+
+
+def name_stem(display_name: str) -> str:
+    """"@Sam-a1b2c" -> "sam", "@RedEagleNews-y8z" -> "redeaglenews", "@sunnyday1355" -> "sunnyday"."""
+    name = display_name.lstrip("@").lower()
+    name = _AUTO_SUFFIX.sub("", name)
+    return re.sub(r"[\d_.\-]+", "", name) or name
+
+
+def names_alike(a: str, b: str, threshold: float) -> bool:
+    from difflib import SequenceMatcher
+
+    sa, sb = name_stem(a), name_stem(b)
+    if len(sa) < 3 or len(sb) < 3:
+        return False
+    return sa == sb or SequenceMatcher(None, sa, sb).ratio() >= threshold

@@ -79,32 +79,42 @@ cd frontend && pnpm dev                                                       # 
    Live capture is better: replays no longer contain messages that moderators deleted.
 3. **Stream detail:** click the timeline to add topic marks, or import chapters from the video description.
 4. **Overview:** click **Look up accounts** to fetch account ages. This also runs automatically after each recording.
-5. **Analysis runs:** start a run, adjusting thresholds if needed. Then explore **Accounts**, **Paraphrase clusters** and **Cross-channel overlap**.
+5. **Analysis runs:** start a run. Then explore **Accounts**, **Copy rings**, **Paraphrase clusters** and **Cross-channel overlap**.
+6. **Tuning:** switch rules on and off, change their weights and thresholds, and see right away how the latest run would
+   score: flagged counts, the score distribution, any two signals plotted against each other, and which accounts get
+   flagged or dropped. **Run analysis with these settings** starts a new run with them; nothing changes until then.
 
 ### What adds to a score
 
 An account is flagged at 2.5 or more (each run records its own threshold). Every rule that fires is listed on the account
-page with the numbers behind it. Thresholds live in `AnalysisParams` in `backend/chatspectre/config.py`.
+page with the numbers behind it. Default thresholds live in `AnalysisParams` in `backend/chatspectre/config.py` and
+default weights in `RULE_WEIGHTS` in `backend/chatspectre/analysis/scoring.py`; the **Tuning** page overrides both per run.
 
 | Rule | Weight | Fires when |
 |---|---|---|
+| copy ring | 3.0 | posts 2+ of the same distinct texts (4+ words, emoji ignored) as another account |
+| look-alike names | 1.0 | a ring member's handle resembles this one, like `@Sam-a1b2c` and `@Sam-x9y8z` (supporting) |
 | pasted / pasted a lot | 1.5 / 2.5 | 3+ / 8+ long messages (80+ chars) arrive faster than 8 chars/s after the account's previous message |
-| high / heavy volume | 1.0 / 2.0 | 1,500+ / 3,000+ characters in one stream and 10× / 25× the stream's median account |
+| high / heavy volume | 1.0 / 2.0 | 1,500+ / 3,000+ characters in one stream and 10× / 25× the stream's median account (supporting) |
 | repeating script | 3.0 | reposts 3+ different texts in rotation, coming back 3+ minutes later, in the same order |
 | rotates canned msgs | 2.0 | reposts 3+ different texts in rotation (A…B…A), 3+ minutes apart, in no fixed order |
-| ignores replies | 1.0 / 2.0 | 5+ replies from 3+ accounts / 15+ from 8+, and never replies to anyone |
+| ignores replies | 1.0 / 2.0 | 5+ replies from 3+ accounts / 15+ from 8+, never replies to anyone, and 30%+ of its messages are long |
 | polished prose | 1.0 | 5+ long messages, 80%+ of them capitalized, punctuated, with no slang, emoji or casual spelling |
 | em-dashes | 1.0 | 2+ messages put an em-dash between words |
 | paraphrase-heavy / paraphrases | 2.0 / 1.0 | many of its messages are rewordings that 3+ accounts share |
 | regular timing | 2.0 | 8+ messages at near-constant intervals |
-| burst | 1.0 | 8+ messages within 60 s |
+| burst | 1.0 | 8+ messages and 400+ characters within 60 s (quick one-word fragments are just fast typing) |
 | topic-triggered | 1.5 | keeps joining right after a topic mark |
-| cross-channel | 0.75 | seen on 3+ channels |
+| cross-channel | 0.75 | seen on 3+ channels (supporting) |
 | moderated | 1.0 | messages deleted or account banned while recording live |
 | account gone | 1.5 | the channel has been terminated or hidden |
-| young / brand-new account | 1.0 / 1.5 | under 60 / 7 days old, **only counted when a behavior rule above also fired** |
+| young / brand-new account | 1.0 / 1.5 | under 60 / 7 days old (supporting) |
 | converses | −1.5 | replied to 3+ different accounts: real viewers talk to each other, scripts rarely do |
+| fixes typos | −1.5 | 2+ corrections like "they*" right after its own message |
 | copies by hand | −1.5 | a large share of its long messages are passages split mid-sentence over several messages, or have line breaks lost in copying ("togetherPushing") |
+
+Rules marked *supporting* (volume, cross-channel, account age, look-alike names) only count when another behavior
+rule also fired: plenty of real viewers are prolific, new, or follow a genre across channels.
 
 Reposting a single catchphrase ("hit the like button") does not count, and neither does re-pasting a block several
 times in a row: repeats only score when several different messages come back over the course of the stream.

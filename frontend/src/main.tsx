@@ -21,6 +21,8 @@ import { ClustersPage } from "./pages/ClustersPage";
 import { ClusterDetailPage } from "./pages/ClusterDetailPage";
 import { OverlapPage } from "./pages/OverlapPage";
 import { RunsPage } from "./pages/RunsPage";
+import { RingsPage } from "./pages/RingsPage";
+import { TuningPage } from "./pages/TuningPage";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 2000, refetchOnWindowFocus: false } },
@@ -39,6 +41,8 @@ const router = createBrowserRouter([
       { path: "/clusters", element: <ClustersPage /> },
       { path: "/clusters/:clusterId", element: <ClusterDetailPage /> },
       { path: "/overlap", element: <OverlapPage /> },
+      { path: "/rings", element: <RingsPage /> },
+      { path: "/tuning", element: <TuningPage /> },
       { path: "/runs", element: <RunsPage /> },
     ],
   },

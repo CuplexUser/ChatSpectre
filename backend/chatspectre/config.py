@@ -39,6 +39,7 @@ class AnalysisParams:
     regular_iat_cv: float = 0.25
     burst_window_s: int = 60
     burst_threshold: int = 8
+    burst_min_chars: int = 400  # ...and this many characters in the window: rapid one-word fragments are typing
 
     # Volume and pasting
     long_msg_chars: int = 80  # a "long" message, for paste speed and writing style
@@ -62,6 +63,8 @@ class AnalysisParams:
     ignored_heavy_replies: int = 15
     ignored_heavy_repliers: int = 8
     converse_min_partners: int = 3  # replying to this many different accounts lowers the score
+    ignored_min_long_share: float = 0.3  # "ignores replies" only for accounts that mostly post long messages
+    self_correct_min: int = 2  # typo fixes like "they*" right after a message lower the score
 
     # Copying by hand (lowers the score): passages split over messages, lines run together
     continuation_max_gap_s: int = 10
@@ -86,8 +89,16 @@ class AnalysisParams:
     # Cross-channel
     min_channels_overlap: int = 3
 
+    # Copy rings: accounts posting several of the same distinct texts
+    ring_min_words: int = 4  # a shared text needs this many words (emoji don't count)
+    ring_min_shared: int = 2  # distinct texts two accounts must share to be linked
+    ring_max_authors: int = 25  # texts posted by more accounts than this are crowd phrases
+    name_similarity: float = 0.75  # how alike two handles must be (after dropping "-f6z1o" style suffixes)
+
     # Scoring
     flag_score: float = 2.5
+    # Weight per rule, overriding the defaults in scoring.RULE_WEIGHTS; 0 switches a rule off
+    rule_weights: dict = field(default_factory=dict)
 
     def merged(self, overrides: dict | None) -> "AnalysisParams":
         if not overrides:

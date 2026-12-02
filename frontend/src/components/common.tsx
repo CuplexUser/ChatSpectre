@@ -141,7 +141,11 @@ export function ScoreChip({ score, flagScore }: { score: number | null | undefin
   );
 }
 
-const RULE_LABELS: Record<string, string> = {
+export const RULE_LABELS: Record<string, string> = {
+  copy_ring: "copy ring",
+  look_alike_names: "look-alike names",
+  self_corrects: "fixes typos",
+  ignores_replies_heavy: "ignores many replies",
   regular_timing: "regular timing",
   burst: "burst",
   missing_account: "account gone",

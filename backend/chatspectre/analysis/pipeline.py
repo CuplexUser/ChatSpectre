@@ -14,6 +14,7 @@ import numpy as np
 from ..config import AnalysisParams, settings
 from ..db import transaction, utcnow
 from .clusters import paraphrase_clusters
+from .rings import find_rings
 from .embeddings import Embedder, embed_missing, load_embeddings
 from .features import timing_features
 from ..collect.ingest import normalize_text, token_count
@@ -23,10 +24,14 @@ from .text_features import (
     has_glued_lines,
     is_continuation,
     is_polished,
+    is_self_correction,
     label_repeats,
+    max_chars_in_window,
     mentioned_handles,
+    names_alike,
     paste_stats,
     repeat_stats,
+    ring_key,
 )
 from .topic_timing import joins_after_chapter, topic_context, topic_join_ratio
 
@@ -110,6 +115,10 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
     polished: dict[str, int] = defaultdict(int)
     em_dashes: dict[str, int] = defaultdict(int)
     text_tokens: dict[int, int] = {}
+    key_of_text: dict[int, str | None] = {}
+    key_authors: dict[str, set[str]] = defaultdict(set)
+    key_original: dict[str, str] = {}
+    key_msgs: list[tuple[str, str, str, int]] = []  # (key, author, video, ts_us) for ring statistics
     # Replies: an @handle in a message that belongs to another account in the data.
     handle_owner = {
         r["display_name"].lstrip("@").lower(): r["author_id"]
@@ -149,6 +158,12 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
                 text_tokens[tid] = token_count(normalize_text(raw))
             if text_tokens[tid] >= p.self_repeat_min_tokens:
                 judged_tid = tid
+            if tid not in key_of_text:
+                key_of_text[tid] = ring_key(normalize_text(raw), p.ring_min_words)
+            if (key := key_of_text[tid]) is not None:
+                key_authors[key].add(author)
+                key_original.setdefault(key, raw)
+                key_msgs.append((key, author, video, r["ts_us"]))
             author_texts[author].append(r["text_id"])
             text_authors[r["text_id"]].add(author)
             text_streams[r["text_id"]].add(video)
@@ -238,6 +253,8 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
     chars: dict[tuple[str, str], int] = defaultdict(int)  # characters of distinct text per (author, stream)
     continuations: dict[str, int] = defaultdict(int)
     glued: dict[str, int] = defaultdict(int)
+    burst_chars: dict[str, int] = defaultdict(int)
+    corrections: dict[str, int] = defaultdict(int)
     for author, per_video in posts.items():
         repeat_input[author], paste_input[author] = [], []
         for video, msgs in per_video.items():
@@ -249,12 +266,16 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
                 if label is not None:
                     seen.add(label)
                 continued = i > 0 and is_continuation(msgs[i - 1][1], msgs[i - 1][0], raw, t, p.continuation_max_gap_s)
+                corrections[author] += is_self_correction(raw, msgs[i - 1][0] if i else None, t)
                 if not is_copy:
                     chars[(author, video)] += len(raw)
                     continuations[author] += continued
                     glued[author] += has_glued_lines(raw)
                 stream_msgs.append((t, len(raw), not is_copy and not continued))
             repeat_input[author].append([(t, label) for (t, _, _), label in zip(msgs, labels)])
+            burst_chars[author] = max(
+                burst_chars[author], max_chars_in_window([(t, len(raw)) for t, raw, _ in msgs], p.burst_window_s, p.burst_threshold)
+            )
             paste_input[author].append(stream_msgs)
 
     stream_author_chars: dict[str, list[int]] = defaultdict(list)
@@ -262,7 +283,54 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
         stream_author_chars[video].append(n)
     stream_median_chars = {v: max(float(np.median(ns)), 1.0) for v, ns in stream_author_chars.items()}
 
-    # 8. Features and scores.
+    # 8. Copy rings: accounts posting several of the same distinct texts.
+    names = {
+        r["author_id"]: r["display_name"] or r["author_id"]
+        for r in conn.execute("SELECT author_id, display_name FROM authors")
+    }
+    rings = find_rings(key_authors, p.ring_min_shared, p.ring_max_authors)
+    ring_of: dict[str, int] = {}
+    ring_info: dict[str, tuple[list[str], int, list[str]]] = {}  # author -> (partner names, shared, alike names)
+    msgs_by_key: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
+    for key, author, video, ts in key_msgs:
+        msgs_by_key[key].append((author, video, ts))
+    with transaction(conn):
+        for ring in rings:
+            ring_msgs = [m for k in ring.keys for m in msgs_by_key[k] if m[0] in ring.members]
+            videos = {v for _, v, _ in ring_msgs}
+            cur = conn.execute(
+                """INSERT INTO rings(run_id, n_members, n_texts, n_messages, n_streams, n_channels, first_ts_us, last_ts_us)
+                   VALUES(?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    run_id,
+                    len(ring.members),
+                    len(ring.keys),
+                    len(ring_msgs),
+                    len(videos),
+                    len({stream_channel[v] for v in videos}),
+                    min((t for _, _, t in ring_msgs), default=None),
+                    max((t for _, _, t in ring_msgs), default=None),
+                ),
+            )
+            ring_id = int(cur.lastrowid)
+            for member in ring.members:
+                partners = sorted(ring.partners[member], key=lambda a: names[a].lower())
+                alike = [names[a] for a in partners if names_alike(names[member], names[a], p.name_similarity)]
+                ring_of[member] = ring_id
+                ring_info[member] = ([names[a] for a in partners], len(ring.shared[member]), alike)
+            conn.executemany(
+                "INSERT INTO ring_members(ring_id, author_id, shared_texts, partners) VALUES(?, ?, ?, ?)",
+                [(ring_id, m, len(ring.shared[m]), len(ring.partners[m])) for m in ring.members],
+            )
+            text_rows = []
+            for key in ring.keys:
+                in_ring = [m for m in msgs_by_key[key] if m[0] in ring.members]
+                text_rows.append((ring_id, key_original[key], len({a for a, _, _ in in_ring}), len(in_ring)))
+            conn.executemany(
+                "INSERT INTO ring_texts(ring_id, text, n_authors, n_msgs) VALUES(?, ?, ?, ?)", text_rows
+            )
+
+    # 9. Features and scores.
     feature_rows = []
     flagged = 0
     for author, per_stream in times.items():
@@ -319,6 +387,12 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
             glued_msgs=glued.get(author, 0),
             polished_msgs=n_polished,
             em_dash_msgs=em_dashes.get(author, 0),
+            burst_chars=burst_chars.get(author, 0),
+            self_corrections=corrections.get(author, 0),
+            ring_id=ring_of.get(author),
+            ring_partners=ring_info[author][0] if author in ring_info else [],
+            ring_shared_texts=ring_info[author][1] if author in ring_info else 0,
+            alike_names=ring_info[author][2] if author in ring_info else [],
         )
         result = score_author(signals, p)
         if result.score >= p.flag_score:
@@ -359,6 +433,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
                 signals.glued_msgs,
                 result.score,
                 json.dumps([asdict(r) for r in result.reasons]),
+                json.dumps(asdict(signals)),
             )
         )
     with transaction(conn):
@@ -368,8 +443,8 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
                    topic_join_ratio, topic_joins, mod_actions, total_chars, stream_chars_ratio, long_msgs,
                    fast_long_msgs, self_repeats, polished_share, em_dash_msgs, repeated_texts, rotating_repeats,
                    ordered_repeats, max_repeats, replies_sent, reply_partners, replies_received, repliers,
-                   continuations, glued_msgs, score, reasons)
-               VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   continuations, glued_msgs, score, reasons, signals)
+               VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             feature_rows,
         )
 
@@ -379,6 +454,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
         "streams": len(stream_channel),
         "texts_embedded": n_embedded,
         "clusters": n_clusters,
+        "rings": len(rings),
         "flagged": flagged,
         "streams_with_chapters": len(contexts),
     }

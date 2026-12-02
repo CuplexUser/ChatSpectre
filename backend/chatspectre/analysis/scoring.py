@@ -45,6 +45,48 @@ class AuthorSignals:
     glued_msgs: int = 0  # messages whose line breaks were lost when copied ("togetherPushing")
     polished_msgs: int = 0
     em_dash_msgs: int = 0
+    burst_chars: int = 0  # most characters posted within the burst window
+    self_corrections: int = 0  # typo fixes like "they*" right after a message
+    # Copy ring: other accounts posting several of the same distinct texts
+    ring_id: int | None = None
+    ring_partners: list[str] = field(default_factory=list)  # their display names
+    ring_shared_texts: int = 0
+    alike_names: list[str] = field(default_factory=list)  # partners whose handle resembles this one
+
+
+# Default weight per rule. Negative rules make a real person more likely. AnalysisParams.rule_weights overrides
+# any of them; a weight of 0 switches the rule off.
+RULE_WEIGHTS: dict[str, float] = {
+    "copy_ring": 3.0,
+    "look_alike_names": 1.0,
+    "regular_timing": 2.0,
+    "burst": 1.0,
+    "paraphrase_heavy": 2.0,
+    "paraphrase": 1.0,
+    "topic_triggered": 1.5,
+    "cross_channel": 0.75,
+    "moderated": 1.0,
+    "pasted_heavy": 2.5,
+    "pasted": 1.5,
+    "script_cycle": 3.0,
+    "script_rotation": 2.0,
+    "ignores_replies_heavy": 2.0,
+    "ignores_replies": 1.0,
+    "polished_prose": 1.0,
+    "em_dashes": 1.0,
+    "missing_account": 1.5,
+    "heavy_volume": 2.0,
+    "high_volume": 1.0,
+    "very_young_account": 1.5,
+    "young_account": 1.0,
+    "manual_copy": -1.5,
+    "self_corrects": -1.5,
+    "converses": -1.5,
+}
+
+# Rules that only describe how much, where, how new or what a name looks like: they add weight only to an account
+# that already shows some other behavior. Plenty of real viewers are prolific, new, or follow a genre across channels.
+SUPPORTING_RULES = {"heavy_volume", "high_volume", "cross_channel", "very_young_account", "young_account", "look_alike_names"}
 
 
 @dataclass
@@ -63,160 +105,142 @@ class ScoreResult:
 def score_author(s: AuthorSignals, p: AnalysisParams) -> ScoreResult:
     reasons: list[Reason] = []
 
-    if s.iat_cv is not None and s.msg_count >= p.min_msgs_for_iat and s.iat_cv < p.regular_iat_cv:
-        reasons.append(
-            Reason(
-                "regular_timing",
-                2.0,
-                f"Posts at regular intervals: IAT CV {s.iat_cv:.2f} over {s.msg_count} msgs, median {s.iat_median_s:.0f}s",
-            )
+    def add(rule: str, detail: str, weight_rule: str | None = None) -> None:
+        key = weight_rule or rule
+        weight = p.rule_weights.get(key, RULE_WEIGHTS[key])
+        if weight:
+            reasons.append(Reason(rule, float(weight), detail))
+
+    def behavior() -> bool:
+        return any(r.weight > 0 and r.rule not in SUPPORTING_RULES for r in reasons)
+
+    if s.ring_partners and s.ring_shared_texts >= p.ring_min_shared:
+        names = ", ".join(s.ring_partners[:3])
+        if len(s.ring_partners) > 3:
+            names += f" and {len(s.ring_partners) - 3} more"
+        plural = "s" if len(s.ring_partners) > 1 else ""
+        add(
+            "copy_ring",
+            f"Posts {s.ring_shared_texts} of the same texts as {len(s.ring_partners)} other account{plural}: {names}",
         )
 
-    if s.burst_max >= p.burst_threshold:
-        reasons.append(Reason("burst", 1.0, f"{s.burst_max} messages within {p.burst_window_s}s"))
+    if s.iat_cv is not None and s.msg_count >= p.min_msgs_for_iat and s.iat_cv < p.regular_iat_cv:
+        add(
+            "regular_timing",
+            f"Posts at regular intervals: IAT CV {s.iat_cv:.2f} over {s.msg_count} msgs, median {s.iat_median_s:.0f}s",
+        )
+
+    # Many quick one-word fragments are just fast typing; a burst needs real text in it.
+    if s.burst_max >= p.burst_threshold and s.burst_chars >= p.burst_min_chars:
+        add("burst", f"{s.burst_max} messages and {s.burst_chars:,} characters within {p.burst_window_s}s")
 
     # One message that happens to match the crowd ("is the stream late?") is not a pattern; require repeats.
     if s.clustered_msgs >= p.min_clustered_msgs and s.cluster_share >= 0.5:
-        reasons.append(
-            Reason(
-                "paraphrase_heavy",
-                2.0,
-                f"{s.cluster_share:.0%} of messages are reworded copies shared with other accounts ({s.cluster_count} clusters)",
-            )
+        add(
+            "paraphrase_heavy",
+            f"{s.cluster_share:.0%} of messages are reworded copies shared with other accounts "
+            f"({s.cluster_count} clusters)",
         )
     elif s.clustered_msgs >= 2 and s.cluster_share >= 0.2:
-        reasons.append(
-            Reason(
-                "paraphrase",
-                1.0,
-                f"{s.cluster_share:.0%} of messages are in paraphrase clusters ({s.cluster_count} clusters)",
-            )
-        )
+        add("paraphrase", f"{s.cluster_share:.0%} of messages are in paraphrase clusters ({s.cluster_count} clusters)")
 
     if (
         s.topic_join_ratio is not None
         and s.topic_joins >= p.topic_min_joins
         and s.topic_join_ratio >= p.topic_join_ratio_threshold
     ):
-        reasons.append(
-            Reason(
-                "topic_triggered",
-                1.5,
-                f"Joined right after a marked topic {s.topic_joins}x ({s.topic_join_ratio:.1f}x chance)",
-            )
-        )
-
-    if s.channels_seen >= p.min_channels_overlap:
-        reasons.append(Reason("cross_channel", 0.75, f"Seen in {s.channels_seen} different channels"))
+        add("topic_triggered", f"Joined right after a marked topic {s.topic_joins}x ({s.topic_join_ratio:.1f}x chance)")
 
     if s.mod_actions > 0:
-        reasons.append(Reason("moderated", 1.0, f"{s.mod_actions} messages deleted or bans by moderators"))
-
-    if s.stream_chars >= 2 * p.volume_min_chars and s.stream_chars_ratio >= p.volume_heavy_ratio:
-        reasons.append(
-            Reason(
-                "heavy_volume",
-                2.0,
-                f"Posted {s.stream_chars:,} characters in one stream, {s.stream_chars_ratio:.0f}x the median account",
-            )
-        )
-    elif s.stream_chars >= p.volume_min_chars and s.stream_chars_ratio >= p.volume_ratio:
-        reasons.append(
-            Reason(
-                "high_volume",
-                1.0,
-                f"Posted {s.stream_chars:,} characters in one stream, {s.stream_chars_ratio:.0f}x the median account",
-            )
-        )
+        add("moderated", f"{s.mod_actions} messages deleted or bans by moderators")
 
     if s.fast_long_msgs >= p.paste_min_msgs:
         speed = f", median {s.median_fast_cps:.0f} chars/s" if s.median_fast_cps else ""
         heavy = s.fast_long_msgs >= p.paste_heavy_msgs
-        reasons.append(
-            Reason(
-                "pasted_heavy" if heavy else "pasted",
-                2.5 if heavy else 1.5,
-                f"{s.fast_long_msgs} of {s.long_msgs} long messages arrived faster than typing allows "
-                f"(over {p.max_typing_cps:g} chars/s since its previous message{speed})",
-            )
+        add(
+            "pasted_heavy" if heavy else "pasted",
+            f"{s.fast_long_msgs} of {s.long_msgs} long messages arrived faster than typing allows "
+            f"(over {p.max_typing_cps:g} chars/s since its previous message{speed})",
         )
 
     # A person with a catchphrase reposts one line; a script cycles through several. Only the latter counts.
     if s.repeated_texts >= p.script_min_texts and s.rotating_repeats >= p.script_min_rotations:
         if s.ordered_repeats >= p.script_min_ordered:
-            reasons.append(
-                Reason(
-                    "script_cycle",
-                    3.0,
-                    f"Cycles through a script: {s.repeated_texts} different messages reposted, and the same sequence "
-                    f"comes back ({s.ordered_repeats} steps repeat in order)",
-                )
+            add(
+                "script_cycle",
+                f"Cycles through a script: {s.repeated_texts} different messages reposted, and the same sequence "
+                f"comes back ({s.ordered_repeats} steps repeat in order)",
             )
         else:
-            reasons.append(
-                Reason(
-                    "script_rotation",
-                    2.0,
-                    f"Rotates {s.repeated_texts} different canned messages, reposting each after the others "
-                    f"({s.rotating_repeats} reposts)",
-                )
+            add(
+                "script_rotation",
+                f"Rotates {s.repeated_texts} different canned messages, reposting each after the others "
+                f"({s.rotating_repeats} reposts)",
             )
 
-    if s.replies_sent == 0 and s.msg_count >= p.min_msgs_for_iat:
+    # Only telling for accounts that broadcast long messages: a chatty person often answers by name, not @handle.
+    long_share = s.long_msgs / s.msg_count if s.msg_count else 0.0
+    if s.replies_sent == 0 and s.msg_count >= p.min_msgs_for_iat and long_share >= p.ignored_min_long_share:
         heavy = s.replies_received >= p.ignored_heavy_replies and s.repliers >= p.ignored_heavy_repliers
         if heavy or (s.replies_received >= p.ignored_min_replies and s.repliers >= p.ignored_min_repliers):
-            reasons.append(
-                Reason(
-                    "ignores_replies",
-                    2.0 if heavy else 1.0,
-                    f"{s.replies_received} replies from {s.repliers} accounts, never answered any",
-                )
+            add(
+                "ignores_replies",
+                f"{s.replies_received} replies from {s.repliers} accounts, never answered any",
+                "ignores_replies_heavy" if heavy else None,
             )
 
     if s.long_msgs >= p.style_min_long_msgs and s.polished_msgs / s.long_msgs >= p.polished_share:
-        reasons.append(
-            Reason(
-                "polished_prose",
-                1.0,
-                f"{s.polished_msgs} of {s.long_msgs} long messages are polished prose: capitalized, punctuated, "
-                "no slang, emoji or casual spelling",
-            )
+        add(
+            "polished_prose",
+            f"{s.polished_msgs} of {s.long_msgs} long messages are polished prose: capitalized, punctuated, "
+            "no slang, emoji or casual spelling",
         )
 
     if s.em_dash_msgs >= p.em_dash_min_msgs:
-        reasons.append(
-            Reason("em_dashes", 1.0, f"{s.em_dash_msgs} messages put em-dashes between words, common in AI-written text")
-        )
+        add("em_dashes", f"{s.em_dash_msgs} messages put em-dashes between words, common in AI-written text")
 
-    # Account age says little on its own (plenty of real viewers have new accounts), so it only adds weight
-    # to an account that already shows a behavior signal. A channel that has since disappeared always counts.
     if s.missing:
-        reasons.append(Reason("missing_account", 1.5, "Channel no longer returned by the API (terminated or hidden)"))
-    elif reasons and s.account_age_days is not None:
-        if s.account_age_days < 7:
-            reasons.append(Reason("very_young_account", 1.5, f"Account {s.account_age_days:.0f} days old when seen"))
-        elif s.account_age_days < p.young_account_days:
-            reasons.append(Reason("young_account", 1.0, f"Account {s.account_age_days:.0f} days old when seen"))
+        add("missing_account", "Channel no longer returned by the API (terminated or hidden)")
+
+    # How much an account posts, how new it is and what its name looks like say little on their own: plenty of
+    # real viewers are prolific or new. These only add weight to an account that already shows a behavior signal.
+    if behavior():
+        if s.channels_seen >= p.min_channels_overlap:
+            add("cross_channel", f"Seen in {s.channels_seen} different channels")
+        if s.stream_chars >= 2 * p.volume_min_chars and s.stream_chars_ratio >= p.volume_heavy_ratio:
+            add(
+                "heavy_volume",
+                f"Posted {s.stream_chars:,} characters in one stream, {s.stream_chars_ratio:.0f}x the median account",
+            )
+        elif s.stream_chars >= p.volume_min_chars and s.stream_chars_ratio >= p.volume_ratio:
+            add(
+                "high_volume",
+                f"Posted {s.stream_chars:,} characters in one stream, {s.stream_chars_ratio:.0f}x the median account",
+            )
+        if not s.missing and s.account_age_days is not None:
+            if s.account_age_days < 7:
+                add("very_young_account", f"Account {s.account_age_days:.0f} days old when seen")
+            elif s.account_age_days < p.young_account_days:
+                add("young_account", f"Account {s.account_age_days:.0f} days old when seen")
+        if s.alike_names and any(r.rule == "copy_ring" for r in reasons):
+            add("look_alike_names", f"Handle resembles other ring members: {', '.join(s.alike_names[:3])}")
 
     # Copying long passages by hand from web pages leaves traces a prepared bot message doesn't have: the text is
     # cut at the 200-character limit mid-sentence and posted in parts, and lines and headings run together.
     copy_traces = s.continuations + s.glued_msgs
-    if (
-        reasons
-        and copy_traces >= p.manual_copy_min
-        and copy_traces >= p.manual_copy_share * max(s.long_msgs, 1)
-    ):
-        reasons.append(
-            Reason(
-                "manual_copy",
-                -1.5,
-                f"Copies text by hand: {s.continuations} passages split across messages, {s.glued_msgs} messages "
-                "with line breaks lost in copying",
-            )
+    if reasons and copy_traces >= p.manual_copy_min and copy_traces >= p.manual_copy_share * max(s.long_msgs, 1):
+        add(
+            "manual_copy",
+            f"Copies text by hand: {s.continuations} passages split across messages, {s.glued_msgs} messages "
+            "with line breaks lost in copying",
         )
+
+    # Fixing one's own typo ("they*") is something a person does and a script has no reason to.
+    if reasons and s.self_corrections >= p.self_correct_min:
+        add("self_corrects", f'Fixes its own typos: {s.self_corrections} corrections like "word*" right after a message')
 
     # Holding conversations with several people is what real viewers do and scripts rarely manage.
     if reasons and s.reply_partners >= p.converse_min_partners:
-        reasons.append(Reason("converses", -1.5, f"Talks with others: replied to {s.reply_partners} different accounts"))
+        add("converses", f"Talks with others: replied to {s.reply_partners} different accounts")
 
     return ScoreResult(score=max(0.0, round(sum(r.weight for r in reasons), 2)), reasons=reasons)

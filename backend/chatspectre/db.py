@@ -135,6 +135,36 @@ CREATE TABLE IF NOT EXISTS clusters (
 );
 CREATE INDEX IF NOT EXISTS idx_clusters_run ON clusters(run_id);
 
+CREATE TABLE IF NOT EXISTS rings (
+    ring_id     INTEGER PRIMARY KEY,
+    run_id      INTEGER NOT NULL REFERENCES analysis_runs(run_id) ON DELETE CASCADE,
+    n_members   INTEGER NOT NULL,
+    n_texts     INTEGER NOT NULL,
+    n_messages  INTEGER NOT NULL,
+    n_streams   INTEGER NOT NULL,
+    n_channels  INTEGER NOT NULL,
+    first_ts_us INTEGER,
+    last_ts_us  INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_rings_run ON rings(run_id);
+
+CREATE TABLE IF NOT EXISTS ring_members (
+    ring_id      INTEGER NOT NULL REFERENCES rings(ring_id) ON DELETE CASCADE,
+    author_id    TEXT NOT NULL,
+    shared_texts INTEGER NOT NULL,
+    partners     INTEGER NOT NULL,
+    PRIMARY KEY (ring_id, author_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ring_members_author ON ring_members(author_id);
+
+CREATE TABLE IF NOT EXISTS ring_texts (
+    ring_id   INTEGER NOT NULL REFERENCES rings(ring_id) ON DELETE CASCADE,
+    text      TEXT NOT NULL,
+    n_authors INTEGER NOT NULL,
+    n_msgs    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ring_texts_ring ON ring_texts(ring_id);
+
 CREATE TABLE IF NOT EXISTS cluster_members (
     cluster_id  INTEGER NOT NULL REFERENCES clusters(cluster_id) ON DELETE CASCADE,
     text_id     INTEGER NOT NULL,
@@ -229,6 +259,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 
 # Columns added after the first release, as (table, column, type). init_db adds any that an older DB lacks.
 ADDED_COLUMNS = [
+    ("author_features", "signals", "TEXT"),  # AuthorSignals as JSON, for re-scoring with other settings
     ("channels", "live_backfill_token", "TEXT"),
     ("author_features", "total_chars", "INTEGER"),
     ("author_features", "stream_chars_ratio", "REAL"),

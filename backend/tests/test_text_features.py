@@ -33,7 +33,7 @@ def test_em_dash_between_words_only():
 
 
 def test_mentioned_handles():
-    assert mentioned_handles("@toti5300 Do you get paid per post?") == {"toti5300"}
+    assert mentioned_handles("@viewer1234 Do you get paid per post?") == {"viewer1234"}
     assert mentioned_handles("agree with @Some.One- and @x_y.") == {"some.one", "x_y"}
     assert mentioned_handles("no mentions here") == set()
 

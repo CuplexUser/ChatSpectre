@@ -17,6 +17,8 @@ import PeopleIcon from "@mui/icons-material/People";
 import HubIcon from "@mui/icons-material/Hub";
 import JoinInnerIcon from "@mui/icons-material/JoinInner";
 import ScienceIcon from "@mui/icons-material/Science";
+import GroupWorkIcon from "@mui/icons-material/GroupWork";
+import TuneIcon from "@mui/icons-material/Tune";
 import DarkModeIcon from "@mui/icons-material/DarkMode";
 import LightModeIcon from "@mui/icons-material/LightMode";
 import { NavLink, Outlet, useLocation } from "react-router";
@@ -28,8 +30,10 @@ const NAV = [
   { to: "/channels", label: "Channels", icon: <SubscriptionsIcon /> },
   { to: "/streams", label: "Streams", icon: <LiveTvIcon /> },
   { to: "/accounts", label: "Accounts", icon: <PeopleIcon /> },
+  { to: "/rings", label: "Copy rings", icon: <GroupWorkIcon /> },
   { to: "/clusters", label: "Paraphrase clusters", icon: <HubIcon /> },
   { to: "/overlap", label: "Cross-channel overlap", icon: <JoinInnerIcon /> },
+  { to: "/tuning", label: "Tuning", icon: <TuneIcon /> },
   { to: "/runs", label: "Analysis runs", icon: <ScienceIcon /> },
 ];
 

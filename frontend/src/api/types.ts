@@ -292,3 +292,83 @@ export interface Job {
   finished_at: string | null;
   error: string | null;
 }
+
+// --- Copy rings ---------------------------------------------------------------------------------------------
+
+export interface RingMember {
+  author_id: string;
+  display_name: string | null;
+  created_at: string | null;
+  subscriber_count: number | null;
+  missing: number;
+  score: number | null;
+  msg_count: number | null;
+  shared_texts: number;
+  partners: number;
+}
+
+export interface Ring {
+  ring_id: number;
+  run_id: number;
+  n_members: number;
+  n_texts: number;
+  n_messages: number;
+  n_streams: number;
+  n_channels: number;
+  first_ts_us: number | null;
+  last_ts_us: number | null;
+  members: RingMember[];
+  texts?: { text: string; n_authors: number; n_msgs: number }[];
+  channels?: { channel_id: string; title: string }[];
+}
+
+export interface Rings {
+  run_id: number;
+  flag_score: number;
+  items: Ring[];
+}
+
+// --- Tuning -------------------------------------------------------------------------------------------------
+
+export interface Setting {
+  key: string;
+  group: string;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  help: string;
+}
+
+export type ParamValues = Record<string, number> & { rule_weights?: Record<string, number> };
+
+export interface TuningMeta {
+  run_id: number;
+  has_signals: boolean;
+  run_params: ParamValues;
+  defaults: ParamValues;
+  scoring: Setting[];
+  features: Setting[];
+  rules: { rule: string; weight: number; help: string }[];
+}
+
+export interface TuningSignals {
+  run_id: number;
+  axes: string[];
+  items: ({ author_id: string; display_name: string } & Record<string, number | null>)[];
+}
+
+export interface Rescore {
+  run_id: number;
+  flag_score: number;
+  saved_flag_score: number;
+  total: number;
+  flagged: number;
+  saved_flagged: number;
+  newly_flagged: number;
+  no_longer_flagged: number;
+  scores: Record<string, number>;
+  rules: { rule: string; fired: number; flagged: number }[];
+  histogram: { from: number; count: number }[];
+  accounts: { author_id: string; display_name: string; score: number; saved_score: number; reasons: Reason[] }[];
+}
