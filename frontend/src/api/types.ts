@@ -127,6 +127,8 @@ export interface AuthorFeatures {
   reply_partners: number | null;
   replies_received: number | null;
   repliers: number | null;
+  continuations: number | null;
+  glued_msgs: number | null;
   score: number;
   reasons: Reason[];
 }

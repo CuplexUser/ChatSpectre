@@ -171,6 +171,8 @@ CREATE TABLE IF NOT EXISTS author_features (
     reply_partners    INTEGER,
     replies_received  INTEGER,
     repliers          INTEGER,
+    continuations     INTEGER,
+    glued_msgs        INTEGER,
     polished_share    REAL,
     em_dash_msgs      INTEGER,
     score             REAL NOT NULL,
@@ -243,6 +245,8 @@ ADDED_COLUMNS = [
     ("author_features", "reply_partners", "INTEGER"),
     ("author_features", "replies_received", "INTEGER"),
     ("author_features", "repliers", "INTEGER"),
+    ("author_features", "continuations", "INTEGER"),
+    ("author_features", "glued_msgs", "INTEGER"),
 ]
 
 

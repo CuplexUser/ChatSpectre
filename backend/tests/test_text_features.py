@@ -2,6 +2,8 @@ import numpy as np
 
 from chatspectre.analysis.text_features import (
     has_em_dash,
+    has_glued_lines,
+    is_continuation,
     is_polished,
     label_repeats,
     mentioned_handles,
@@ -63,10 +65,10 @@ def test_label_repeats_merges_exact_and_near_copies():
     assert len({labels[0], labels[2], labels[5]}) == 3
 
 
-def _stats(pattern: str):
-    """Repeat stats for a sequence like "A.B.A": letters are texts, "." an unrepeated message."""
-    labels = [None if ch == "." else ord(ch) for ch in pattern]
-    return repeat_stats([labels])
+def _stats(pattern: str, every_s: float = 60, min_gap_s: float = 0):
+    """Repeat stats for a sequence like "A.B.A": letters are texts, "." an unrepeated message, one per `every_s`."""
+    posts = [(i * every_s, None if ch == "." else ord(ch)) for i, ch in enumerate(pattern)]
+    return repeat_stats([posts], min_gap_s)
 
 
 def test_catchphrase_is_not_a_script():
@@ -92,3 +94,31 @@ def test_rotation_without_fixed_order():
     st = _stats("AB.CABD.ACA..A.CB")  # D only once
     assert st.repeated_texts == 3
     assert st.rotating_repeats >= 3
+
+
+def test_block_repasted_in_a_burst_is_not_a_script():
+    # Four-part block pasted three times in a row, a message every 10 s: insisting, not a script.
+    burst = _stats("ABCDABCDABCD", every_s=10, min_gap_s=180)
+    assert burst.repeated_texts == 4
+    assert burst.rotating_repeats == 0 and burst.ordered_repeats == 0
+    # The same lines coming back minutes apart, with other messages in between, are.
+    spread = _stats("A.B.C.D......A.B.C.D", every_s=30, min_gap_s=180)
+    assert spread.rotating_repeats == 4 and spread.ordered_repeats == 3
+
+
+def test_glued_lines_from_copying():
+    assert has_glued_lines("We're playing those mind games togetherPushing the barrier")
+    assert has_glued_lines("They act for their own sake.They offered us")
+    assert has_glued_lines("ABRAHAM’S CIRCUMCISIONWhen Abraham rejoiced")
+    assert not has_glued_lines("Watch it on YouTube, DeSantis and McDonald agree. NATO is here.")
+
+
+def test_continuation_of_a_split_passage():
+    first = "The one who practices sin is of the devil and takes his inner character and moral values from him, " * 2
+    assert is_continuation(first, 0, "not God; for the devil has sinned from the beginning.", 2, max_gap_s=10)
+    assert is_continuation("Core Themes in 1 John 4: Divine nature: love is central to who God is, shown through sending Jesus into the world to bring",
+                           0, "• life and atone for sins.", 2, max_gap_s=10)
+    assert not is_continuation(first, 0, "not God; for the devil has sinned.", 30, max_gap_s=10)  # too late
+    assert not is_continuation("lol", 0, "that guy is wild", 2, max_gap_s=10)  # quick chat, not a passage
+    assert not is_continuation("A complete sentence that is long enough to be a pasted passage, ending properly here.",
+                               0, "Another sentence.", 2, max_gap_s=10)

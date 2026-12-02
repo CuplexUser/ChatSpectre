@@ -41,6 +41,8 @@ class AuthorSignals:
     reply_partners: int = 0
     replies_received: int = 0
     repliers: int = 0
+    continuations: int = 0  # long passages split over several chat messages
+    glued_msgs: int = 0  # messages whose line breaks were lost when copied ("togetherPushing")
     polished_msgs: int = 0
     em_dash_msgs: int = 0
 
@@ -195,6 +197,23 @@ def score_author(s: AuthorSignals, p: AnalysisParams) -> ScoreResult:
             reasons.append(Reason("very_young_account", 1.5, f"Account {s.account_age_days:.0f} days old when seen"))
         elif s.account_age_days < p.young_account_days:
             reasons.append(Reason("young_account", 1.0, f"Account {s.account_age_days:.0f} days old when seen"))
+
+    # Copying long passages by hand from web pages leaves traces a prepared bot message doesn't have: the text is
+    # cut at the 200-character limit mid-sentence and posted in parts, and lines and headings run together.
+    copy_traces = s.continuations + s.glued_msgs
+    if (
+        reasons
+        and copy_traces >= p.manual_copy_min
+        and copy_traces >= p.manual_copy_share * max(s.long_msgs, 1)
+    ):
+        reasons.append(
+            Reason(
+                "manual_copy",
+                -1.5,
+                f"Copies text by hand: {s.continuations} passages split across messages, {s.glued_msgs} messages "
+                "with line breaks lost in copying",
+            )
+        )
 
     # Holding conversations with several people is what real viewers do and scripts rarely manage.
     if reasons and s.reply_partners >= p.converse_min_partners:

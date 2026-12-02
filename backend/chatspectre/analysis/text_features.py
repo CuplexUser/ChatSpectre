@@ -138,17 +138,19 @@ class RepeatStats:
     ordered_repeats: int = 0  # steps from one repeated text to the next that already happened earlier (a script)
 
 
-def repeat_stats(labels_by_stream: Sequence[Sequence[int | None]]) -> RepeatStats:
-    """How an account repeats itself.
+def repeat_stats(posts_by_stream: Sequence[Sequence[tuple[float, int | None]]], min_gap_s: float = 0) -> RepeatStats:
+    """How an account repeats itself, from (time in seconds, repeat label) per message, per stream.
 
     A person with a catchphrase posts the same line again and again (A A . A . A). A script posts several
     canned messages in rotation (A . B C . A B C): every copy comes after other script lines, and the steps
-    from one line to the next (A->B, B->C) recur.
+    from one line to the next (A->B, B->C) recur. Only copies posted at least `min_gap_s` after the previous
+    copy count as rotation or order: someone re-pasting a block three times in two minutes is insisting,
+    while a script brings its lines back over the course of the stream.
     """
     st = RepeatStats()
-    for labels in labels_by_stream:
+    for posts in posts_by_stream:
         counts: dict[int, int] = {}
-        for label in labels:
+        for _, label in posts:
             if label is not None:
                 counts[label] = counts.get(label, 0) + 1
         repeated = {label for label, n in counts.items() if n > 1}
@@ -156,19 +158,48 @@ def repeat_stats(labels_by_stream: Sequence[Sequence[int | None]]) -> RepeatStat
             continue
         st.repeated_texts += len(repeated)
         st.max_repeats = max(st.max_repeats, max(counts[label] for label in repeated))
-        script = [label for label in labels if label in repeated]
+        script = [(t, label) for t, label in posts if label in repeated]
+        spaced = [False] * len(script)  # a copy that came back after a real pause
         last_seen: dict[int, int] = {}
-        for i, label in enumerate(script):
+        for i, (t, label) in enumerate(script):
             if label in last_seen:
                 st.repeats += 1
-                if any(other != label for other in script[last_seen[label] + 1 : i]):
+                prev = last_seen[label]
+                spaced[i] = t - script[prev][0] >= min_gap_s
+                if spaced[i] and any(other != label for _, other in script[prev + 1 : i]):
                     st.rotating_repeats += 1
             last_seen[label] = i
         steps: set[tuple[int, int]] = set()
-        for a, b in zip(script, script[1:]):
+        for i in range(1, len(script)):
+            a, b = script[i - 1][1], script[i][1]
             if a == b:
                 continue
-            if (a, b) in steps:
+            if (a, b) in steps and spaced[i - 1] and spaced[i]:
                 st.ordered_repeats += 1
             steps.add((a, b))
     return st
+
+
+# Signs that text was copied by hand from a web page: line breaks dropped, so lines and headings run together
+# ("togetherPushing", "sake.They", "CIRCUMCISIONWhen"). Name-style capitals (YouTube, DeSantis) don't match.
+_GLUED = re.compile(r"[a-z]{3}[A-Z][a-z]{2}|[a-z]{2}[.!?][A-Z][a-z]|[A-Z]{4}[a-z]{3}|[A-Z]{4}[A-Z][a-z]{2}")
+_SENTENCE_END = ".!?\"'”’)"
+
+
+def has_glued_lines(text: str) -> bool:
+    return bool(_GLUED.search(text))
+
+
+def is_continuation(
+    prev_text: str, prev_t: float, text: str, t: float, max_gap_s: float, min_part_chars: int = 100
+) -> bool:
+    """`text` carries on `prev_text`: one long passage split over chat messages (200 characters each at most).
+
+    It follows within seconds, the previous part is long (a passage cut at the limit, not a quick "lol"),
+    and either the previous part stops mid-sentence or this part starts mid-sentence.
+    """
+    if not prev_text or not text or t - prev_t > max_gap_s or len(prev_text.strip()) < min_part_chars:
+        return False
+    first = text.lstrip()[:1]
+    starts_mid = bool(first) and (first.islower() or first in "•-–—,;")
+    return starts_mid or prev_text.rstrip()[-1:] not in _SENTENCE_END

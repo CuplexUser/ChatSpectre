@@ -161,6 +161,7 @@ const RULE_LABELS: Record<string, string> = {
   script_rotation: "rotates canned msgs",
   ignores_replies: "ignores replies",
   converses: "converses",
+  manual_copy: "copies by hand",
   polished_prose: "polished prose",
   em_dashes: "em-dashes",
 };

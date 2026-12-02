@@ -90,3 +90,16 @@ def test_conversation_lowers_but_never_below_zero():
     assert [x.rule for x in r.reasons] == ["regular_timing", "converses"]
     assert r.score == 0.5
     assert score_author(AuthorSignals(msg_count=3, reply_partners=9), P).reasons == []  # nothing to lower
+
+
+def test_hand_copying_lowers_the_score():
+    s = AuthorSignals(msg_count=60, long_msgs=30, fast_long_msgs=10, continuations=7, glued_msgs=12)
+    r = score_author(s, P)
+    assert [x.rule for x in r.reasons] == ["pasted_heavy", "manual_copy"]
+    assert r.score == 1.0
+
+
+def test_occasional_copy_traces_do_not_lower_a_prolific_paster():
+    # 13 traces across 93 long messages: occasional, not how this account works.
+    s = AuthorSignals(msg_count=128, long_msgs=93, fast_long_msgs=52, continuations=8, glued_msgs=5)
+    assert "manual_copy" not in {x.rule for x in score_author(s, P).reasons}

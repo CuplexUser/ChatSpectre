@@ -54,6 +54,7 @@ class AnalysisParams:
     script_min_texts: int = 3  # different texts that must be reposted before it looks like a script
     script_min_rotations: int = 3  # copies posted with other script lines in between (A..B..A)
     script_min_ordered: int = 3  # recurring steps between script lines (A->B again), i.e. a fixed order
+    script_min_gap_s: int = 180  # a copy only counts toward a script if it comes back after this long
 
     # Conversation
     ignored_min_replies: int = 5  # replies received from others...
@@ -61,6 +62,11 @@ class AnalysisParams:
     ignored_heavy_replies: int = 15
     ignored_heavy_repliers: int = 8
     converse_min_partners: int = 3  # replying to this many different accounts lowers the score
+
+    # Copying by hand (lowers the score): passages split over messages, lines run together
+    continuation_max_gap_s: int = 10
+    manual_copy_min: int = 4  # split passages + messages with lost line breaks...
+    manual_copy_share: float = 0.3  # ...relative to long messages: typical of the account, not occasional
 
     # Writing style
     style_min_long_msgs: int = 5

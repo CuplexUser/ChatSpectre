@@ -90,8 +90,8 @@ page with the numbers behind it. Thresholds live in `AnalysisParams` in `backend
 |---|---|---|
 | pasted / pasted a lot | 1.5 / 2.5 | 3+ / 8+ long messages (80+ chars) arrive faster than 8 chars/s after the account's previous message |
 | high / heavy volume | 1.0 / 2.0 | 1,500+ / 3,000+ characters in one stream and 10× / 25× the stream's median account |
-| repeating script | 3.0 | reposts 3+ different texts in rotation, and the same sequence comes back in order |
-| rotates canned msgs | 2.0 | reposts 3+ different texts in rotation (A…B…A), in no fixed order |
+| repeating script | 3.0 | reposts 3+ different texts in rotation, coming back 3+ minutes later, in the same order |
+| rotates canned msgs | 2.0 | reposts 3+ different texts in rotation (A…B…A), 3+ minutes apart, in no fixed order |
 | ignores replies | 1.0 / 2.0 | 5+ replies from 3+ accounts / 15+ from 8+, and never replies to anyone |
 | polished prose | 1.0 | 5+ long messages, 80%+ of them capitalized, punctuated, with no slang, emoji or casual spelling |
 | em-dashes | 1.0 | 2+ messages put an em-dash between words |
@@ -104,9 +104,11 @@ page with the numbers behind it. Thresholds live in `AnalysisParams` in `backend
 | account gone | 1.5 | the channel has been terminated or hidden |
 | young / brand-new account | 1.0 / 1.5 | under 60 / 7 days old, **only counted when a behavior rule above also fired** |
 | converses | −1.5 | replied to 3+ different accounts: real viewers talk to each other, scripts rarely do |
+| copies by hand | −1.5 | a large share of its long messages are passages split mid-sentence over several messages, or have line breaks lost in copying ("togetherPushing") |
 
-Reposting a single catchphrase ("hit the like button") does not count: repeats only score when several different
-messages rotate. Reposts are also left out of the paste-speed and volume counts, and near-identical copies (a
+Reposting a single catchphrase ("hit the like button") does not count, and neither does re-pasting a block several
+times in a row: repeats only score when several different messages come back over the course of the stream.
+A passage split over several messages counts as one paste. Reposts are also left out of the paste-speed and volume counts, and near-identical copies (a
 changed greeting, a typo fixed) count as the same text.
 
 ## Trying it without YouTube
