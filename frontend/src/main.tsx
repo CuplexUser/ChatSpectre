@@ -13,39 +13,28 @@ import { ModeContext, type Mode } from "./modeContext";
 import { EmojiDisplayContext } from "./emojiContext";
 import type { EmojiDisplay } from "./lib/emoji";
 import { Layout } from "./components/Layout";
-import { OverviewPage } from "./pages/OverviewPage";
-import { ChannelsPage } from "./pages/ChannelsPage";
-import { StreamsPage } from "./pages/StreamsPage";
-import { StreamDetailPage } from "./pages/StreamDetailPage";
-import { AccountsPage } from "./pages/AccountsPage";
-import { AuthorPage } from "./pages/AuthorPage";
-import { ClustersPage } from "./pages/ClustersPage";
-import { ClusterDetailPage } from "./pages/ClusterDetailPage";
-import { OverlapPage } from "./pages/OverlapPage";
-import { RunsPage } from "./pages/RunsPage";
-import { RingsPage } from "./pages/RingsPage";
-import { TuningPage } from "./pages/TuningPage";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 2000, refetchOnWindowFocus: false } },
 });
 
+// Each page loads on its first visit, so the charts, data grid and emoji table stay out of the first download.
 const router = createBrowserRouter([
   {
     element: <Layout />,
     children: [
-      { path: "/", element: <OverviewPage /> },
-      { path: "/channels", element: <ChannelsPage /> },
-      { path: "/streams", element: <StreamsPage /> },
-      { path: "/streams/:videoId", element: <StreamDetailPage /> },
-      { path: "/accounts", element: <AccountsPage /> },
-      { path: "/accounts/:authorId", element: <AuthorPage /> },
-      { path: "/clusters", element: <ClustersPage /> },
-      { path: "/clusters/:clusterId", element: <ClusterDetailPage /> },
-      { path: "/overlap", element: <OverlapPage /> },
-      { path: "/rings", element: <RingsPage /> },
-      { path: "/tuning", element: <TuningPage /> },
-      { path: "/runs", element: <RunsPage /> },
+      { path: "/", lazy: async () => ({ Component: (await import("./pages/OverviewPage")).OverviewPage }) },
+      { path: "/channels", lazy: async () => ({ Component: (await import("./pages/ChannelsPage")).ChannelsPage }) },
+      { path: "/streams", lazy: async () => ({ Component: (await import("./pages/StreamsPage")).StreamsPage }) },
+      { path: "/streams/:videoId", lazy: async () => ({ Component: (await import("./pages/StreamDetailPage")).StreamDetailPage }) },
+      { path: "/accounts", lazy: async () => ({ Component: (await import("./pages/AccountsPage")).AccountsPage }) },
+      { path: "/accounts/:authorId", lazy: async () => ({ Component: (await import("./pages/AuthorPage")).AuthorPage }) },
+      { path: "/clusters", lazy: async () => ({ Component: (await import("./pages/ClustersPage")).ClustersPage }) },
+      { path: "/clusters/:clusterId", lazy: async () => ({ Component: (await import("./pages/ClusterDetailPage")).ClusterDetailPage }) },
+      { path: "/overlap", lazy: async () => ({ Component: (await import("./pages/OverlapPage")).OverlapPage }) },
+      { path: "/rings", lazy: async () => ({ Component: (await import("./pages/RingsPage")).RingsPage }) },
+      { path: "/tuning", lazy: async () => ({ Component: (await import("./pages/TuningPage")).TuningPage }) },
+      { path: "/runs", lazy: async () => ({ Component: (await import("./pages/RunsPage")).RunsPage }) },
     ],
   },
 ]);
