@@ -14,6 +14,7 @@ import { useRings } from "../api/client";
 import type { Ring } from "../api/types";
 import { Loading, PageHeader, QueryError, ScoreChip, Section } from "../components/common";
 import { fmtDay, fmtNum, fmtTimeUs } from "../lib/format";
+import { ChatText, useChatTextPlain } from "../components/ChatText";
 
 export function RingsPage() {
   const q = useRings();
@@ -36,6 +37,7 @@ export function RingsPage() {
 
 function RingCard({ ring, flagScore }: { ring: Ring; flagScore: number }) {
   const texts = ring.texts ?? [];
+  const plain = useChatTextPlain();
   return (
     <Section
       title={
@@ -109,9 +111,9 @@ function RingCard({ ring, flagScore }: { ring: Ring; flagScore: number }) {
             <TableBody>
               {texts.map((t, i) => (
                 <TableRow key={i}>
-                  <TableCell title={t.text} sx={{ overflowWrap: "anywhere" }}>
+                  <TableCell title={plain(t.text)} sx={{ overflowWrap: "anywhere" }}>
                     <Box sx={{ display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-                      {t.text}
+                      <ChatText text={t.text} />
                     </Box>
                   </TableCell>
                   <TableCell align="right" sx={{ fontVariantNumeric: "tabular-nums" }}>

@@ -37,6 +37,7 @@ import type { StreamMessage } from "../api/types";
 import { Disclaimer, LiveChip, Loading, PageHeader, QueryError, RecordChip, ScoreChip, Section, StatTile } from "../components/common";
 import { fmtDate, fmtNum, fmtOffset, ytWatch } from "../lib/format";
 import { useViz } from "../modeContext";
+import { ChatText } from "../components/ChatText";
 
 export function StreamDetailPage() {
   const { videoId = "" } = useParams();
@@ -321,7 +322,7 @@ function MessagesSection({ videoId, flagScore }: { videoId: string; flagScore: n
       renderCell: ({ row }) => (
         <Box component="span" sx={{ textDecoration: row.deleted ? "line-through" : undefined }} title={row.deleted ? "Deleted by a moderator" : undefined}>
           {row.msg_type !== "text" && <Chip size="small" label={row.msg_type} sx={{ mr: 1 }} />}
-          {row.raw_text}
+          <ChatText text={row.raw_text} />
         </Box>
       ),
     },

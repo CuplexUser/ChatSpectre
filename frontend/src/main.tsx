@@ -10,6 +10,8 @@ import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
 import { buildTheme } from "./theme";
 import { ModeContext, type Mode } from "./modeContext";
+import { EmojiDisplayContext } from "./emojiContext";
+import type { EmojiDisplay } from "./lib/emoji";
 import { Layout } from "./components/Layout";
 import { OverviewPage } from "./pages/OverviewPage";
 import { ChannelsPage } from "./pages/ChannelsPage";
@@ -62,12 +64,27 @@ function App() {
     }),
     [mode],
   );
+  const [emojiDisplay, setEmojiDisplay] = useState<EmojiDisplay>(
+    () => (localStorage.getItem("cs-emoji") as EmojiDisplay | null) ?? "emoji",
+  );
+  const emojiCtx = useMemo(
+    () => ({
+      display: emojiDisplay,
+      setDisplay: (d: EmojiDisplay) => {
+        localStorage.setItem("cs-emoji", d);
+        setEmojiDisplay(d);
+      },
+    }),
+    [emojiDisplay],
+  );
 
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <ModeContext.Provider value={ctx}>
-        <RouterProvider router={router} />
+        <EmojiDisplayContext.Provider value={emojiCtx}>
+          <RouterProvider router={router} />
+        </EmojiDisplayContext.Provider>
       </ModeContext.Provider>
     </ThemeProvider>
   );

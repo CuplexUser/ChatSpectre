@@ -13,6 +13,7 @@ import { useCluster } from "../api/client";
 import { Loading, PageHeader, QueryError, ScoreChip, Section, StatTile } from "../components/common";
 import { fmtNum, fmtTimeUs, ytWatch } from "../lib/format";
 import { useViz } from "../modeContext";
+import { ChatText } from "../components/ChatText";
 
 export function ClusterDetailPage() {
   const { clusterId = "" } = useParams();
@@ -39,7 +40,7 @@ export function ClusterDetailPage() {
 
   return (
     <>
-      <PageHeader title={`“${cluster.exemplar_text}”`} subtitle={`Paraphrase cluster #${cluster.cluster_id} from analysis run #${cluster.run_id}`} />
+      <PageHeader title={<>“<ChatText text={cluster.exemplar_text} />”</>} subtitle={`Paraphrase cluster #${cluster.cluster_id} from analysis run #${cluster.run_id}`} />
       <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 2, mb: 3 }}>
         <StatTile label="Accounts" value={fmtNum(cluster.n_authors)} />
         <StatTile label="Messages" value={fmtNum(cluster.n_messages)} />
@@ -107,7 +108,9 @@ export function ClusterDetailPage() {
           <TableBody>
             {variants.map((v) => (
               <TableRow key={v.text_id}>
-                <TableCell>{v.norm_text}</TableCell>
+                <TableCell>
+                  <ChatText text={v.norm_text} />
+                </TableCell>
                 <TableCell align="right">{v.n_messages}</TableCell>
                 <TableCell align="right">{v.n_authors}</TableCell>
               </TableRow>
@@ -152,7 +155,9 @@ export function ClusterDetailPage() {
                       {m.stream_title}
                     </Link>
                   </TableCell>
-                  <TableCell>{m.raw_text}</TableCell>
+                  <TableCell>
+                    <ChatText text={m.raw_text} />
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>

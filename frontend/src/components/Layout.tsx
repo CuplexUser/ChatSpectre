@@ -8,6 +8,8 @@ import ListItemButton from "@mui/material/ListItemButton";
 import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
 import Stack from "@mui/material/Stack";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import DashboardIcon from "@mui/icons-material/SpaceDashboard";
@@ -24,6 +26,8 @@ import LightModeIcon from "@mui/icons-material/LightMode";
 import { NavLink, Outlet, useLocation } from "react-router";
 import { useStats } from "../api/client";
 import { useMode } from "../modeContext";
+import { useEmojiDisplay } from "../emojiContext";
+import type { EmojiDisplay } from "../lib/emoji";
 
 const NAV = [
   { to: "/", label: "Overview", icon: <DashboardIcon /> },
@@ -43,6 +47,7 @@ export function Layout() {
   const { mode, toggle: onToggleMode } = useMode();
   const { pathname } = useLocation();
   const { data: stats } = useStats();
+  const { display: emojiDisplay, setDisplay: setEmojiDisplay } = useEmojiDisplay();
 
   return (
     <Box sx={{ display: "flex", minHeight: "100vh" }}>
@@ -80,6 +85,29 @@ export function Layout() {
         <Box sx={{ flex: 1 }} />
         <Divider />
         <Stack spacing={1} sx={{ p: 2 }}>
+          <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
+            <Typography variant="caption" sx={{ color: "text.secondary", flex: 1 }}>
+              Emoji in chat
+            </Typography>
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={emojiDisplay}
+              onChange={(_, v: EmojiDisplay | null) => v && setEmojiDisplay(v)}
+              aria-label="How to show emoji in chat text"
+              sx={{ "& .MuiToggleButton-root": { px: 0.9, py: 0.1, fontSize: "0.72rem", textTransform: "none" } }}
+            >
+              <Tooltip title="Show emoji shortcodes as emoji">
+                <ToggleButton value="emoji">😀</ToggleButton>
+              </Tooltip>
+              <Tooltip title="Hide emoji">
+                <ToggleButton value="hide">off</ToggleButton>
+              </Tooltip>
+              <Tooltip title="Show the raw :shortcodes:">
+                <ToggleButton value="raw">:a:</ToggleButton>
+              </Tooltip>
+            </ToggleButtonGroup>
+          </Stack>
           <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
             <Typography variant="caption" sx={{ color: "text.secondary", flex: 1 }}>
               Worker

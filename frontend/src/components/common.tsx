@@ -14,7 +14,7 @@ import Link from "@mui/material/Link";
 import { ApiError } from "../api/client";
 import type { LiveStatus, Reason, RecordState } from "../api/types";
 
-export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
+export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
     <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ mb: 3, alignItems: { sm: "flex-end" } }}>
       <Box sx={{ flex: 1, minWidth: 0 }}>

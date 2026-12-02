@@ -8,8 +8,10 @@ import { useNavigate } from "react-router";
 import { useClusters } from "../api/client";
 import type { Cluster } from "../api/types";
 import { PageHeader, QueryError, Section } from "../components/common";
+import { ChatText, useChatTextPlain } from "../components/ChatText";
 
 export function ClustersPage() {
+  const plain = useChatTextPlain();
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [minAuthors, setMinAuthors] = useState(3);
@@ -31,8 +33,8 @@ export function ClustersPage() {
       minWidth: 320,
       sortable: false,
       renderCell: ({ value }) => (
-        <Typography variant="body2" noWrap title={value}>
-          “{value}”
+        <Typography variant="body2" noWrap title={plain(value)}>
+          “<ChatText text={value} />”
         </Typography>
       ),
     },

@@ -22,6 +22,7 @@ import { useAuthor, useAuthorRing } from "../api/client";
 import { Disclaimer, fmtWeight, Loading, PageHeader, QueryError, ScoreChip, Section, StatTile } from "../components/common";
 import { fmtAge, fmtDay, fmtNum, fmtOffset, fmtTimeUs, ytChannel, ytWatch } from "../lib/format";
 import { useViz } from "../modeContext";
+import { ChatText } from "../components/ChatText";
 
 function iatLabel(upper: number | null, prev: number): string {
   const f = (s: number) => (s >= 60 ? `${s / 60}m` : `${s}s`);
@@ -249,7 +250,7 @@ export function AuthorPage() {
                 <TableRow key={c.cluster_id} hover>
                   <TableCell>
                     <Link component={RouterLink} to={`/clusters/${c.cluster_id}`}>
-                      {c.exemplar_text}
+                      <ChatText text={c.exemplar_text} />
                     </Link>
                   </TableCell>
                   <TableCell align="right">{c.author_msgs}</TableCell>
@@ -283,7 +284,9 @@ export function AuthorPage() {
                   <TableCell sx={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {m.stream_title}
                   </TableCell>
-                  <TableCell sx={{ textDecoration: m.deleted ? "line-through" : undefined }}>{m.raw_text}</TableCell>
+                  <TableCell sx={{ textDecoration: m.deleted ? "line-through" : undefined }}>
+                    <ChatText text={m.raw_text} />
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
