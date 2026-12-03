@@ -27,6 +27,7 @@ from .text_features import (
     is_self_correction,
     label_repeats,
     max_chars_in_window,
+    MentionResolver,
     mentioned_handles,
     names_alike,
     paste_stats,
@@ -94,7 +95,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
 
     # 2. Load messages once.
     rows = conn.execute(
-        """SELECT m.author_id, m.video_id, m.ts_us, m.offset_ms, m.text_id, m.raw_text, s.channel_id
+        """SELECT m.author_id, m.video_id, m.ts_us, m.offset_ms, m.text_id, m.raw_text, m.author_badges, s.channel_id
            FROM messages m JOIN streams s ON s.video_id = m.video_id
            ORDER BY m.video_id, m.ts_us"""
     ).fetchall()
@@ -124,6 +125,11 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
         r["display_name"].lstrip("@").lower(): r["author_id"]
         for r in conn.execute("SELECT author_id, display_name FROM authors WHERE display_name IS NOT NULL")
     }
+    handle_of = {author_id: handle for handle, author_id in handle_owner.items()}
+    mentions = MentionResolver(handle_owner)
+    current_video = None
+    # Channels' own accounts post links, welcomes and thank-yous on repeat; they are not scored.
+    owners = {r[0] for r in conn.execute("SELECT channel_id FROM channels")}
     replies_sent: dict[str, int] = defaultdict(int)
     reply_partners: dict[str, set[str]] = defaultdict(set)
     replies_received: dict[str, int] = defaultdict(int)
@@ -131,6 +137,11 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
 
     for r in rows:
         author, video = r["author_id"], r["video_id"]
+        if video != current_video:
+            current_video = video
+            mentions.new_stream()
+        if r["author_badges"] and '"Owner"' in r["author_badges"]:
+            owners.add(author)
         times[author][video].append(r["ts_us"] / 1e6)
         off = r["offset_ms"] if r["offset_ms"] is not None else (r["ts_us"] - stream_min_ts[video]) // 1000
         offsets[(author, video)].append(off)
@@ -144,7 +155,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
         if has_em_dash(raw):
             em_dashes[author] += 1
         if "@" in raw:
-            targets = {handle_owner.get(h) for h in mentioned_handles(raw)} - {None, author}
+            targets = {mentions.resolve(h) for h in mentioned_handles(raw)} - {None, author}
             if targets:
                 replies_sent[author] += 1
                 reply_partners[author] |= targets
@@ -168,6 +179,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
             text_authors[r["text_id"]].add(author)
             text_streams[r["text_id"]].add(video)
         posts[author][video].append((r["ts_us"] / 1e6, raw, judged_tid))
+        mentions.spoke(handle_of.get(author), author)
 
     # 3. Paraphrase clusters, kept only when several distinct accounts share them.
     text_ids, mat = load_embeddings(conn, p.min_tokens)
@@ -393,6 +405,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
             ring_partners=ring_info[author][0] if author in ring_info else [],
             ring_shared_texts=ring_info[author][1] if author in ring_info else 0,
             alike_names=ring_info[author][2] if author in ring_info else [],
+            channel_owner=author in owners,
         )
         result = score_author(signals, p)
         if result.score >= p.flag_score:

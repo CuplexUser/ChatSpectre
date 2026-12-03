@@ -6,6 +6,7 @@ from chatspectre.analysis.text_features import (
     is_continuation,
     is_polished,
     label_repeats,
+    MentionResolver,
     mentioned_handles,
     paste_stats,
     repeat_stats,
@@ -36,6 +37,25 @@ def test_mentioned_handles():
     assert mentioned_handles("@viewer1234 Do you get paid per post?") == {"viewer1234"}
     assert mentioned_handles("agree with @Some.One- and @x_y.") == {"some.one", "x_y"}
     assert mentioned_handles("no mentions here") == set()
+    assert mentioned_handles("@mike...gtsu. been busy") == {"mike"}
+    assert mentioned_handles("@clint.... Damn") == {"clint"}
+
+
+def test_mention_resolver_matches_short_and_run_on_handles():
+    owners = {"mike-nq7gb": "MIKE", "toti5300": "TOTI", "toddt5562": "TODD", "mikeross": "ROSS"}
+    r = MentionResolver(owners)
+    r.new_stream()
+    assert r.resolve("toddt5562") == "TODD"  # exact handles resolve even before the account speaks
+    assert r.resolve("mike") is None  # a short form needs someone in the stream it could mean
+    r.spoke("mikeross", "ROSS")
+    r.spoke("toti5300", "TOTI")
+    r.spoke("mike-nq7gb", "MIKE")
+    assert r.resolve("mike") == "MIKE"  # the most recent speaker it fits
+    assert r.resolve("toti") == "TOTI"
+    assert r.resolve("toti5300the") == "TOTI"  # message run into the handle
+    assert r.resolve("mi") is None  # too short to guess
+    r.new_stream()
+    assert r.resolve("toti") is None  # speakers do not carry over to another stream
 
 
 def test_paste_stats_flags_long_messages_faster_than_typing():

@@ -117,7 +117,7 @@ export function AuthorPage() {
           <List dense disablePadding>
             {f.reasons.map((r) => (
               <ListItem key={r.rule} disableGutters>
-                <ListItemText primary={r.detail} secondary={`${r.rule} · ${fmtWeight(r.weight)}`} />
+                <ListItemText primary={r.detail} secondary={r.weight ? `${r.rule} · ${fmtWeight(r.weight)}` : r.rule} />
               </ListItem>
             ))}
           </List>

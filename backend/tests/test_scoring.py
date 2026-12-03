@@ -117,6 +117,13 @@ def test_fragment_bursts_are_typing_not_bursts():
     assert [r.rule for r in score_author(pasting, P).reasons] == ["burst"]
 
 
+def test_channel_owner_not_scored():
+    owner = AuthorSignals(msg_count=125, repeats=40, repeated_texts=8, rotating_repeats=30, channel_owner=True)
+    r = score_author(owner, P)
+    assert r.score == 0
+    assert [x.rule for x in r.reasons] == ["channel_owner"]
+
+
 def test_ignores_replies_only_for_long_message_accounts():
     short = AuthorSignals(msg_count=384, long_msgs=40, replies_received=8, repliers=6)
     assert score_author(short, P).reasons == []

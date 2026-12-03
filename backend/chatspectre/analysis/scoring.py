@@ -52,6 +52,7 @@ class AuthorSignals:
     ring_partners: list[str] = field(default_factory=list)  # their display names
     ring_shared_texts: int = 0
     alike_names: list[str] = field(default_factory=list)  # partners whose handle resembles this one
+    channel_owner: bool = False  # a channel's own account: its canned links and welcomes are not a bot's
 
 
 # Default weight per rule. Negative rules make a real person more likely. AnalysisParams.rule_weights overrides
@@ -103,6 +104,9 @@ class ScoreResult:
 
 
 def score_author(s: AuthorSignals, p: AnalysisParams) -> ScoreResult:
+    if s.channel_owner:
+        return ScoreResult(score=0.0, reasons=[Reason("channel_owner", 0.0, "The channel's own account: not scored")])
+
     reasons: list[Reason] = []
 
     def add(rule: str, detail: str, weight_rule: str | None = None) -> None:
@@ -185,7 +189,7 @@ def score_author(s: AuthorSignals, p: AnalysisParams) -> ScoreResult:
         if heavy or (s.replies_received >= p.ignored_min_replies and s.repliers >= p.ignored_min_repliers):
             add(
                 "ignores_replies",
-                f"{s.replies_received} replies from {s.repliers} accounts, never answered any",
+                f"{s.replies_received} replies from {s.repliers} accounts, never @-replied to anyone",
                 "ignores_replies_heavy" if heavy else None,
             )
 

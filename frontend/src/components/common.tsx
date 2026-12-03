@@ -143,6 +143,7 @@ export function ScoreChip({ score, flagScore }: { score: number | null | undefin
 
 export const RULE_LABELS: Record<string, string> = {
   copy_ring: "copy ring",
+  channel_owner: "channel owner",
   look_alike_names: "look-alike names",
   self_corrects: "fixes typos",
   ignores_replies_heavy: "ignores many replies",
@@ -179,7 +180,7 @@ export function ReasonChips({ reasons, max, nowrap }: { reasons: Reason[]; max?:
   return (
     <Stack direction="row" sx={{ flexWrap: nowrap ? "nowrap" : "wrap", gap: 0.5, overflow: "hidden", minWidth: 0 }}>
       {shown.map((r) => (
-        <Tooltip key={r.rule} title={`${r.detail} (${fmtWeight(r.weight)})`}>
+        <Tooltip key={r.rule} title={r.weight ? `${r.detail} (${fmtWeight(r.weight)})` : r.detail}>
           <Chip
             size="small"
             variant="outlined"

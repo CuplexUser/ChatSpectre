@@ -57,9 +57,56 @@ def has_em_dash(text: str) -> bool:
 _MENTION = re.compile(r"@([\w.\-]+)")
 
 
+_ELLIPSIS = re.compile(r"\.{2,}")
+
+
 def mentioned_handles(text: str) -> set[str]:
-    """Lowercased @handles mentioned in a message ("@viewer1234, really?" -> {"viewer1234"})."""
-    return {m.rstrip(".-").lower() for m in _MENTION.findall(text)}
+    """Lowercased @handles mentioned in a message ("@viewer1234, really?" -> {"viewer1234"}).
+
+    An ellipsis ends the handle: "@mike...gtsu" mentions "mike".
+    """
+    found = {_ELLIPSIS.split(m)[0].rstrip(".-").lower() for m in _MENTION.findall(text)}
+    found.discard("")
+    return found
+
+
+class MentionResolver:
+    """Works out which account an @mention means, one stream at a time.
+
+    People seldom type a full handle in chat. They shorten it ("@mike..." for @Mike-nq7gb, "@toti" for @toti5300)
+    or run the message straight into it ("@toti5300The nazis..."). Exact handles are looked up among every known
+    account; a shortened or run-on handle only among accounts that already spoke in this stream, most recent first,
+    since that is who a reply is addressed to.
+
+    Feed messages in posting order: call `new_stream()` when the stream changes, `resolve()` for the mentions of a
+    message, then `spoke()` for its author.
+    """
+
+    def __init__(self, handle_owner: dict[str, str], min_prefix: int = 3, min_run_on: int = 4) -> None:
+        self.handle_owner = handle_owner  # lowercased handle without "@" -> author id
+        self.min_prefix = min_prefix
+        self.min_run_on = min_run_on
+        self._speakers: dict[str, str] = {}  # handle -> author id; the last spoken is last
+
+    def new_stream(self) -> None:
+        self._speakers = {}
+
+    def spoke(self, handle: str | None, author_id: str) -> None:
+        if handle:
+            self._speakers.pop(handle, None)
+            self._speakers[handle] = author_id
+
+    def resolve(self, token: str) -> str | None:
+        if owner := self._speakers.get(token) or self.handle_owner.get(token):
+            return owner
+        for k in range(len(token) - 1, self.min_run_on - 1, -1):  # run on: "toti5300the"
+            if owner := self._speakers.get(token[:k]):
+                return owner
+        if len(token) >= self.min_prefix:  # shortened: "mike" for "mike-nq7gb"
+            for handle in reversed(self._speakers):
+                if handle.startswith(token):
+                    return self._speakers[handle]
+        return None
 
 
 @dataclass
