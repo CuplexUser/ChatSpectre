@@ -18,7 +18,13 @@ type Chosen = Record<string, boolean>;
  * Shows as many columns as fit the table's width, most important first, so it never needs a sideways scrollbar that
  * sits out of sight below a long table. Columns the user shows or hides by hand stay that way (kept per table).
  */
-export function useFitColumns<R extends GridValidRowModel>(columns: GridColDef<R>[], priorities: Priorities, storageKey: string) {
+export function useFitColumns<R extends GridValidRowModel>(
+  columns: GridColDef<R>[],
+  priorities: Priorities,
+  storageKey: string,
+  /** Pixels to leave free, such as for a fixed-height grid's own vertical scrollbar. */
+  reserve = 0,
+) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [chosen, setChosen] = useState<Chosen>(() => {
@@ -48,7 +54,7 @@ export function useFitColumns<R extends GridValidRowModel>(columns: GridColDef<R
       used += colWidth(c);
     }
   }
-  const available = width ? width - 2 : Infinity; // before the first measurement, show everything
+  const available = width ? width - 2 - reserve : Infinity; // before the first measurement, show everything
   for (const c of [...columns].sort((a, b) => priority(a) - priority(b))) {
     if (c.field in model) continue;
     const fits = chosen[c.field] !== false && used + colWidth(c) <= available;
@@ -69,6 +75,8 @@ export function useFitColumns<R extends GridValidRowModel>(columns: GridColDef<R
     /** Take back manual choices and fit to the width again. */
     reset: () => setChosen({}),
     manual: Object.keys(chosen).length > 0,
+    /** Something to tell the user: columns are hidden, the table overflows, or columns were picked by hand. */
+    needed: optional.some((c) => !model[c.field]) || used > available || Object.keys(chosen).length > 0,
     /** For DataGrid's own "Hide column" menu: record what changed as a manual choice. */
     onModelChange: (next: GridColumnVisibilityModel) =>
       setChosen((c) => {

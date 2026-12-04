@@ -4,11 +4,15 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { DataGrid, type GridColDef, type GridPaginationModel } from "@mui/x-data-grid";
+import { ColumnsButton, useFitColumns, type Priorities } from "../components/FitColumns";
 import { useNavigate } from "react-router";
 import { useClusters } from "../api/client";
 import type { Cluster } from "../api/types";
 import { PageHeader, QueryError, Section } from "../components/common";
 import { ChatText, useChatTextPlain } from "../components/ChatText";
+
+// Which columns stay when the table is narrow: 0 always, then lowest first.
+const PRIORITIES: Priorities = { exemplar_text: 0, n_authors: 1, n_messages: 2, n_channels: 3, n_streams: 4, size: 5 };
 
 export function ClustersPage() {
   const plain = useChatTextPlain();
@@ -44,6 +48,7 @@ export function ClustersPage() {
     { field: "n_streams", headerName: "Streams", width: 90, type: "number", sortable: false },
     { field: "n_channels", headerName: "Channels", width: 95, type: "number", sortable: false },
   ];
+  const fit = useFitColumns(columns, PRIORITIES, "cs-clusters-columns");
 
   const resetPage = () => setPagination((p) => ({ ...p, page: 0 }));
 
@@ -92,26 +97,33 @@ export function ClustersPage() {
           <MenuItem value="n_streams">Streams</MenuItem>
           <MenuItem value="size">Variants</MenuItem>
         </TextField>
+        <Stack sx={{ flex: 1, alignItems: { sm: "flex-end" }, justifyContent: "center" }}>
+          <ColumnsButton fit={fit} />
+        </Stack>
       </Stack>
       {clusters.error ? (
         <QueryError error={clusters.error} />
       ) : (
         <Section pad={false}>
-          <DataGrid
-            rows={clusters.data?.items ?? []}
-            columns={columns}
-            getRowId={(r) => r.cluster_id}
-            loading={clusters.isFetching && !clusters.data}
-            rowCount={clusters.data?.total ?? 0}
-            paginationMode="server"
-            paginationModel={pagination}
-            onPaginationModelChange={setPagination}
-            pageSizeOptions={[25, 50, 100]}
-            onRowClick={({ row }) => navigate(`/clusters/${row.cluster_id}`)}
-            disableRowSelectionOnClick
-            autoHeight
-            sx={{ border: 0, "& .MuiDataGrid-row": { cursor: "pointer" } }}
-          />
+          <div ref={fit.ref}>
+            <DataGrid
+              rows={clusters.data?.items ?? []}
+              columns={columns}
+              columnVisibilityModel={fit.model}
+              onColumnVisibilityModelChange={fit.onModelChange}
+              getRowId={(r) => r.cluster_id}
+              loading={clusters.isFetching && !clusters.data}
+              rowCount={clusters.data?.total ?? 0}
+              paginationMode="server"
+              paginationModel={pagination}
+              onPaginationModelChange={setPagination}
+              pageSizeOptions={[25, 50, 100]}
+              onRowClick={({ row }) => navigate(`/clusters/${row.cluster_id}`)}
+              disableRowSelectionOnClick
+              autoHeight
+              sx={{ border: 0, "& .MuiDataGrid-row": { cursor: "pointer" } }}
+            />
+          </div>
         </Section>
       )}
     </>

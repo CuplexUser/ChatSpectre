@@ -14,6 +14,7 @@ import HistoryIcon from "@mui/icons-material/History";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlined";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import { DataGrid, type GridColDef } from "@mui/x-data-grid";
+import { ColumnsButton, useFitColumns, type Priorities } from "../components/FitColumns";
 import { Link as RouterLink } from "react-router";
 import {
   useAddChannel,
@@ -27,6 +28,9 @@ import {
 import type { Channel } from "../api/types";
 import { PageHeader, QueryError, Section } from "../components/common";
 import { fmtAgo, fmtNum, ytChannel } from "../lib/format";
+
+// Which columns stay when the table is narrow: 0 always, then lowest first.
+const PRIORITIES: Priorities = { title: 0, tracked: 0, actions: 0, n_messages: 1, n_streams: 2, n_live: 3, last_polled_at: 4, n_recorded: 5, n_upcoming: 6 };
 
 export function ChannelsPage() {
   const channels = useChannels();
@@ -138,6 +142,7 @@ export function ChannelsPage() {
       ),
     },
   ];
+  const fit = useFitColumns(columns, PRIORITIES, "cs-channels-columns");
 
   return (
     <>
@@ -172,18 +177,22 @@ export function ChannelsPage() {
       {channels.error ? (
         <QueryError error={channels.error} />
       ) : (
-        <Section pad={false}>
-          <DataGrid
-            rows={channels.data ?? []}
-            columns={columns}
-            getRowId={(r) => r.channel_id}
-            loading={channels.isPending}
-            rowHeight={56}
-            disableRowSelectionOnClick
-            autoHeight
-            hideFooter={(channels.data?.length ?? 0) <= 100}
-            sx={{ border: 0 }}
-          />
+        <Section pad={false} actions={fit.needed ? <ColumnsButton fit={fit} /> : undefined}>
+          <div ref={fit.ref}>
+            <DataGrid
+              rows={channels.data ?? []}
+              columns={columns}
+              columnVisibilityModel={fit.model}
+              onColumnVisibilityModelChange={fit.onModelChange}
+              getRowId={(r) => r.channel_id}
+              loading={channels.isPending}
+              rowHeight={56}
+              disableRowSelectionOnClick
+              autoHeight
+              hideFooter={(channels.data?.length ?? 0) <= 100}
+              sx={{ border: 0 }}
+            />
+          </div>
         </Section>
       )}
     </>

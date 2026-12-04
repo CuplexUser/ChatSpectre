@@ -20,6 +20,7 @@ import { LineChart } from "@mui/x-charts/LineChart";
 import { BarChart } from "@mui/x-charts/BarChart";
 import { ChartsReferenceLine } from "@mui/x-charts/ChartsReferenceLine";
 import { DataGrid, type GridColDef } from "@mui/x-data-grid";
+import { ColumnsButton, useFitColumns, type Priorities } from "../components/FitColumns";
 import { Link as RouterLink, useParams } from "react-router";
 import {
   useAddChapter,
@@ -283,6 +284,9 @@ function PeriEventSection({ videoId }: { videoId: string }) {
   );
 }
 
+// Which chat log columns stay when the table is narrow: 0 always, then lowest first.
+const LOG_PRIORITIES: Priorities = { offset_ms: 0, display_name: 0, raw_text: 0, score: 1 };
+
 function MessagesSection({ videoId, flagScore }: { videoId: string; flagScore: number }) {
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const messages = useStreamMessages(videoId, flaggedOnly);
@@ -327,21 +331,28 @@ function MessagesSection({ videoId, flagScore }: { videoId: string; flagScore: n
       ),
     },
   ];
+  // The log scrolls inside a fixed height, so leave room for its vertical scrollbar.
+  const fit = useFitColumns(columns, LOG_PRIORITIES, "cs-chat-log-columns", 16);
 
   return (
     <Section
       title="Chat log"
       actions={
-        <FormControlLabel
-          control={<Switch size="small" checked={flaggedOnly} onChange={(_, v) => setFlaggedOnly(v)} />}
-          label="Flagged accounts only"
-        />
+        <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
+          {fit.needed && <ColumnsButton fit={fit} />}
+          <FormControlLabel
+            control={<Switch size="small" checked={flaggedOnly} onChange={(_, v) => setFlaggedOnly(v)} />}
+            label="Flagged accounts only"
+          />
+        </Stack>
       }
     >
-      <Box sx={{ height: 560 }}>
+      <Box ref={fit.ref} sx={{ height: 560 }}>
         <DataGrid
           rows={messages.data ?? []}
           columns={columns}
+          columnVisibilityModel={fit.model}
+          onColumnVisibilityModelChange={fit.onModelChange}
           getRowId={(r) => r.message_id}
           loading={messages.isPending}
           density="compact"

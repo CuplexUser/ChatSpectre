@@ -12,11 +12,15 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import HistoryIcon from "@mui/icons-material/History";
 import { DataGrid, type GridColDef } from "@mui/x-data-grid";
+import { ColumnsButton, useFitColumns, type Priorities } from "../components/FitColumns";
 import { Link as RouterLink, useSearchParams } from "react-router";
 import { olderStreamsLoaded, useBackfillChannel, useChannels, useRecord, useStopRecording, useStreams } from "../api/client";
 import type { Stream } from "../api/types";
 import { LiveChip, PageHeader, QueryError, RecordChip, Section } from "../components/common";
 import { fmtDate, fmtNum } from "../lib/format";
+
+// Which columns stay when the table is narrow: 0 always, then lowest first.
+const PRIORITIES: Priorities = { title: 0, action: 0, live_status: 1, record_state: 2, msg_count: 3, start: 4 };
 
 export function StreamsPage() {
   const [params, setParams] = useSearchParams();
@@ -111,6 +115,7 @@ export function StreamsPage() {
       },
     },
   ];
+  const fit = useFitColumns(columns, PRIORITIES, "cs-streams-columns");
 
   return (
     <>
@@ -151,24 +156,31 @@ export function StreamsPage() {
           <ToggleButton value="upcoming">Upcoming</ToggleButton>
           <ToggleButton value="completed">Past</ToggleButton>
         </ToggleButtonGroup>
+        <Stack sx={{ flex: 1, alignItems: { md: "flex-end" }, justifyContent: "center" }}>
+          <ColumnsButton fit={fit} />
+        </Stack>
       </Stack>
       {streams.error ? (
         <QueryError error={streams.error} />
       ) : (
         <Section pad={false}>
-          <DataGrid
-            rows={streams.data ?? []}
-            columns={columns}
-            getRowId={(r) => r.video_id}
-            loading={streams.isPending}
-            rowHeight={56}
-            disableRowSelectionOnClick
-            initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-            pageSizeOptions={[25, 50, 100]}
-            autoHeight
-            localeText={{ noRowsLabel: "No streams yet. Add a channel, or load older uploads from the Channels page." }}
-            sx={{ border: 0 }}
-          />
+          <div ref={fit.ref}>
+            <DataGrid
+              rows={streams.data ?? []}
+              columns={columns}
+              columnVisibilityModel={fit.model}
+              onColumnVisibilityModelChange={fit.onModelChange}
+              getRowId={(r) => r.video_id}
+              loading={streams.isPending}
+              rowHeight={56}
+              disableRowSelectionOnClick
+              initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
+              pageSizeOptions={[25, 50, 100]}
+              autoHeight
+              localeText={{ noRowsLabel: "No streams yet. Add a channel, or load older uploads from the Channels page." }}
+              sx={{ border: 0 }}
+            />
+          </div>
         </Section>
       )}
     </>

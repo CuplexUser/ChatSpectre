@@ -15,6 +15,7 @@ import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { DataGrid, type GridColDef } from "@mui/x-data-grid";
+import { ColumnsButton, useFitColumns, type Priorities } from "../components/FitColumns";
 import { Link as RouterLink } from "react-router";
 import { useChannelOverlap, useCrossChannelAuthors } from "../api/client";
 import type { ChannelOverlap, CrossChannelAuthor } from "../api/types";
@@ -87,6 +88,9 @@ function pickChannels(data: ChannelOverlap, hidden: Set<string>): ChannelOverlap
   };
 }
 
+// Which columns stay when the table is narrow: 0 always, then lowest first.
+const PRIORITIES: Priorities = { display_name: 0, channels_seen: 0, score: 0, channel_titles: 1, reasons: 2, streams_seen: 3, msg_count: 4 };
+
 export function OverlapPage() {
   const viz = useViz();
   const [flaggedOnly, setFlaggedOnly] = useState(false);
@@ -135,6 +139,7 @@ export function OverlapPage() {
     },
     { field: "channel_titles", headerName: "Seen on", flex: 1, minWidth: 240 },
   ];
+  const fit = useFitColumns(columns, PRIORITIES, "cs-overlap-columns");
 
   return (
     <>
@@ -237,14 +242,17 @@ export function OverlapPage() {
       <Section
         title="Accounts seen on several channels"
         actions={
-          <TextField
-            size="small"
-            type="number"
-            label="Min. channels"
-            value={minChannels}
-            onChange={(e) => setMinChannels(Math.max(2, Number(e.target.value) || 2))}
-            sx={{ width: 130 }}
-          />
+          <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
+            {fit.needed && <ColumnsButton fit={fit} />}
+            <TextField
+              size="small"
+              type="number"
+              label="Min. channels"
+              value={minChannels}
+              onChange={(e) => setMinChannels(Math.max(2, Number(e.target.value) || 2))}
+              sx={{ width: 130 }}
+            />
+          </Stack>
         }
         pad={false}
       >
@@ -253,18 +261,22 @@ export function OverlapPage() {
             <QueryError error={authors.error} />
           </Box>
         ) : (
-          <DataGrid
-            rows={authors.data?.items ?? []}
-            columns={columns}
-            getRowId={(r) => r.author_id}
-            loading={authors.isPending}
-            rowHeight={52}
-            initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-            pageSizeOptions={[25, 50, 100]}
-            disableRowSelectionOnClick
-            autoHeight
-            sx={{ border: 0 }}
-          />
+          <div ref={fit.ref}>
+            <DataGrid
+              rows={authors.data?.items ?? []}
+              columns={columns}
+              columnVisibilityModel={fit.model}
+              onColumnVisibilityModelChange={fit.onModelChange}
+              getRowId={(r) => r.author_id}
+              loading={authors.isPending}
+              rowHeight={52}
+              initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
+              pageSizeOptions={[25, 50, 100]}
+              disableRowSelectionOnClick
+              autoHeight
+              sx={{ border: 0 }}
+            />
+          </div>
         )}
       </Section>
     </>
