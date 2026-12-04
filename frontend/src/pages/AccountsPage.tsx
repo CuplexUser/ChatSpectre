@@ -10,7 +10,24 @@ import { Link as RouterLink, useNavigate, useSearchParams } from "react-router";
 import { useAuthors } from "../api/client";
 import type { AuthorRow } from "../api/types";
 import { Disclaimer, PageHeader, QueryError, ReasonChips, ScoreChip, Section } from "../components/common";
+import { ColumnsButton, useFitColumns, type Priorities } from "../components/FitColumns";
 import { fmtAge, fmtNum } from "../lib/format";
+
+// Which columns stay when the table is narrow: 0 always, then lowest first.
+const PRIORITIES: Priorities = {
+  display_name: 0,
+  score: 0,
+  reasons: 0,
+  msg_count: 1,
+  fast_long_msgs: 2,
+  replies_received: 3,
+  account_age_days: 4,
+  total_chars: 5,
+  iat_cv: 6,
+  channels_seen: 7,
+  cluster_share: 8,
+  burst_max: 9,
+};
 
 export function AccountsPage() {
   const [params, setParams] = useSearchParams();
@@ -123,6 +140,7 @@ export function AccountsPage() {
     { field: "channels_seen", headerName: "Channels", width: 90, type: "number" },
     { field: "burst_max", headerName: "Burst", description: "Most messages within 60 s", width: 75, type: "number" },
   ];
+  const fit = useFitColumns(columns, PRIORITIES, "cs-accounts-columns");
 
   return (
     <>
@@ -154,30 +172,37 @@ export function AccountsPage() {
           control={<Switch checked={flaggedOnly} onChange={(_, v) => setParam("flagged", v ? "1" : null)} />}
           label={`Flagged only (score ≥ ${flagScore})`}
         />
+        <Stack sx={{ flex: 1, alignItems: { sm: "flex-end" } }}>
+          <ColumnsButton fit={fit} />
+        </Stack>
       </Stack>
       {authors.error ? (
         <QueryError error={authors.error} />
       ) : (
         <Section pad={false}>
-          <DataGrid
-            rows={authors.data?.items ?? []}
-            columns={columns}
-            getRowId={(r) => r.author_id}
-            loading={authors.isFetching && !authors.data}
-            rowCount={authors.data?.total ?? 0}
-            paginationMode="server"
-            sortingMode="server"
-            paginationModel={pagination}
-            onPaginationModelChange={setPagination}
-            sortModel={sort}
-            onSortModelChange={(m) => setSort(m.length ? m : [{ field: "score", sort: "desc" }])}
-            pageSizeOptions={[25, 50, 100, 200]}
-            rowHeight={52}
-            onRowClick={({ row }) => navigate(`/accounts/${row.author_id}`)}
-            disableRowSelectionOnClick
-            autoHeight
-            sx={{ border: 0, "& .MuiDataGrid-row": { cursor: "pointer" } }}
-          />
+          <div ref={fit.ref}>
+            <DataGrid
+              rows={authors.data?.items ?? []}
+              columns={columns}
+              columnVisibilityModel={fit.model}
+              onColumnVisibilityModelChange={fit.onModelChange}
+              getRowId={(r) => r.author_id}
+              loading={authors.isFetching && !authors.data}
+              rowCount={authors.data?.total ?? 0}
+              paginationMode="server"
+              sortingMode="server"
+              paginationModel={pagination}
+              onPaginationModelChange={setPagination}
+              sortModel={sort}
+              onSortModelChange={(m) => setSort(m.length ? m : [{ field: "score", sort: "desc" }])}
+              pageSizeOptions={[25, 50, 100, 200]}
+              rowHeight={52}
+              onRowClick={({ row }) => navigate(`/accounts/${row.author_id}`)}
+              disableRowSelectionOnClick
+              autoHeight
+              sx={{ border: 0, "& .MuiDataGrid-row": { cursor: "pointer" } }}
+            />
+          </div>
         </Section>
       )}
       <Disclaimer />
