@@ -148,3 +148,29 @@ def test_rule_weights_override_and_switch_off():
     assert [(x.rule, x.weight) for x in default.reasons] == [("pasted_heavy", 2.5), ("self_corrects", -1.5)]
     tuned = score_author(s, P.merged({"rule_weights": {"pasted_heavy": 4, "self_corrects": 0}}))
     assert [(x.rule, x.weight) for x in tuned.reasons] == [("pasted_heavy", 4.0)]
+
+
+def test_talking_points_need_several_lines_across_many_streams():
+    # Brings eight slogans, as is or reworded, back across 29 streams.
+    worker = AuthorSignals(msg_count=320, talking_msgs=195, talking_streams=29, talking_lines=8)
+    assert [x.rule for x in score_author(worker, P).reasons] == ["talking_points_heavy"]
+    fewer = AuthorSignals(msg_count=100, talking_msgs=50, talking_streams=10, talking_lines=3)
+    assert [x.rule for x in score_author(fewer, P).reasons] == ["talking_points"]
+    # A regular who greets the host in every stream has one recurring line, not talking points.
+    greeter = AuthorSignals(msg_count=60, talking_msgs=30, talking_streams=30, talking_lines=1)
+    assert score_author(greeter, P).reasons == []
+    # Lines that come back now and then, among much else, are not what the account mostly says.
+    chatter = AuthorSignals(msg_count=600, talking_msgs=120, talking_streams=30, talking_lines=10)
+    assert score_author(chatter, P).reasons == []
+
+
+def test_talking_points_need_volume():
+    # A viewer who makes the same few points in a couple of messages per stream is not recycling a script.
+    s = AuthorSignals(msg_count=39, talking_msgs=16, talking_streams=10, talking_lines=3)
+    assert score_author(s, P).reasons == []
+
+
+def test_paying_for_super_chats_lowers_the_score():
+    s = AuthorSignals(msg_count=60, long_msgs=30, fast_long_msgs=10, superchats=5)
+    assert [x.rule for x in score_author(s, P).reasons] == ["pasted_heavy", "pays_superchats"]
+    assert score_author(AuthorSignals(msg_count=5, superchats=9), P).reasons == []  # nothing to lower

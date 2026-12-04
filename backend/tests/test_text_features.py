@@ -10,6 +10,7 @@ from chatspectre.analysis.text_features import (
     mentioned_handles,
     paste_stats,
     repeat_stats,
+    talking_points,
 )
 
 
@@ -83,6 +84,20 @@ def test_label_repeats_merges_exact_and_near_copies():
     assert labels[1] is None
     assert labels[0] == labels[3] == labels[4]  # exact copy and near copy of text 1
     assert len({labels[0], labels[2], labels[5]}) == 3
+
+
+def test_talking_points_count_lines_brought_back_in_other_streams():
+    v = _vectors()  # 3 is a rewording of 1; 2 and 4 are unrelated
+    posts = [("s1", 1), ("s1", 2), ("s2", 3), ("s2", None), ("s3", 1), ("s3", 4), ("s3", 99)]  # 99: no vector
+    tp = talking_points(posts, v, threshold=0.9)
+    assert tp.msgs == 3  # text 1, its rewording 3, and text 1 again
+    assert tp.streams == 3
+    assert tp.lines == 1  # one line, in three streams
+
+
+def test_talking_points_ignore_repeats_within_one_stream():
+    tp = talking_points([("s1", 1), ("s1", 1), ("s1", 3), ("s2", 2)], _vectors(), threshold=0.9)
+    assert (tp.msgs, tp.streams, tp.lines) == (0, 0, 0)
 
 
 def _stats(pattern: str, every_s: float = 60, min_gap_s: float = 0):

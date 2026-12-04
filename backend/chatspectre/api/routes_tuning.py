@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import asdict
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from ..analysis.text_features import ring_key
 from ..analysis.tuning import load_signals, rescore, settings_meta
+from ..collect.ingest import normalize_text
 from ..config import settings
 from ..db import latest_run_id, run_flag_score, run_params
 from .deps import Conn, rows
@@ -83,7 +85,45 @@ def author_ring(author_id: str, conn: Conn) -> dict | None:
         return None
     ring = dict(row)
     ring["members"] = _ring_members(conn, [ring["ring_id"]], run_id).get(ring["ring_id"], [])
+    params = settings.analysis.merged(run_params(conn, run_id))
+    ring["min_shared"] = params.ring_min_shared
+    ring["partners"] = _ring_partners(conn, author_id, ring["ring_id"], ring["members"], params.ring_min_words)
     return ring
+
+
+def _ring_partners(conn, author_id: str, ring_id: int, members: list[dict], min_words: int) -> list[dict]:
+    """The ring members that post the same texts as this account, with those texts, most shared first.
+
+    The run stores which texts tie the ring together, not who posted each one, so it is worked out again from the
+    members' messages.
+    """
+
+    def key(raw: str) -> str | None:
+        return ring_key(normalize_text(raw), min_words)
+
+    text_rows = conn.execute("SELECT text FROM ring_texts WHERE ring_id = ?", (ring_id,))
+    ring_texts = {k: r["text"] for r in text_rows if (k := key(r["text"]))}  # key -> text as first posted
+    ids = [m["author_id"] for m in members]
+    if not ring_texts or not ids:
+        return []
+    posted: dict[str, set[str]] = defaultdict(set)  # author -> ring texts it posted
+    key_of: dict[str, str | None] = {}
+    for r in conn.execute(
+        f"SELECT author_id, raw_text FROM messages WHERE author_id IN ({','.join('?' * len(ids))}) AND raw_text IS NOT NULL",
+        ids,
+    ):
+        raw = r["raw_text"]
+        if raw not in key_of:
+            key_of[raw] = key(raw)
+        if key_of[raw] in ring_texts:
+            posted[r["author_id"]].add(key_of[raw])
+    mine = posted.get(author_id, set())
+    partners = []
+    for m in members:
+        shared = mine & posted.get(m["author_id"], set())
+        if m["author_id"] != author_id and shared:
+            partners.append({**m, "shared_with": len(shared), "texts": sorted(ring_texts[k] for k in shared)})
+    return sorted(partners, key=lambda p: (-p["shared_with"], -(p["score"] or 0)))
 
 
 # --- Tuning -----------------------------------------------------------------------------------------------
@@ -117,6 +157,8 @@ SIGNAL_AXES = [
     "repeated_texts",
     "rotating_repeats",
     "ordered_repeats",
+    "talking_streams",
+    "talking_lines",
     "replies_received",
     "replies_sent",
     "reply_partners",
@@ -127,6 +169,8 @@ SIGNAL_AXES = [
     "continuations",
     "glued_msgs",
     "self_corrections",
+    "superchats",
+    "talking_msgs",
     "ring_shared_texts",
 ]
 

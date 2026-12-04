@@ -233,6 +233,56 @@ _GLUED = re.compile(r"[a-z]{3}[A-Z][a-z]{2}|[a-z]{2}[.!?][A-Z][a-z]|[A-Z]{4}[a-z
 _SENTENCE_END = ".!?\"'”’)"
 
 
+@dataclass
+class TalkingPoints:
+    msgs: int = 0  # messages whose line, exact or reworded, also turns up in another stream
+    streams: int = 0  # streams with at least one such message
+    lines: int = 0  # distinct lines (with their rewordings) that come back in `min_line_streams` or more streams
+
+
+def talking_points(
+    posts: Sequence[tuple[str, int | None]],
+    vectors: dict[int, np.ndarray],
+    threshold: float,
+    min_line_streams: int = 3,
+) -> TalkingPoints:
+    """Lines an account carries from stream to stream, from (stream, text id) per message.
+
+    Messages whose texts are the same or alike (embedding cosine >= threshold, directly or through a chain of
+    rewordings) form one line. "Our Peace President will lead us…Bibi will lead him" and "Our Peace President will
+    decide for us…Bibi will decide for him" are one line. Texts without a vector (too short) are left out.
+    """
+    tids = sorted({tid for _, tid in posts if tid is not None and tid in vectors})
+    if not tids:
+        return TalkingPoints()
+    index = {tid: i for i, tid in enumerate(tids)}
+    mat = np.stack([vectors[t] for t in tids])
+    parent = list(range(len(tids)))
+
+    def root(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for i, j in zip(*np.nonzero(np.triu(mat @ mat.T >= threshold, 1)), strict=True):
+        parent[root(int(i))] = root(int(j))
+    line_streams: dict[int, set[str]] = {}
+    line_msgs: dict[int, int] = {}
+    for video, tid in posts:
+        if tid is None or tid not in index:
+            continue
+        line = root(index[tid])
+        line_streams.setdefault(line, set()).add(video)
+        line_msgs[line] = line_msgs.get(line, 0) + 1
+    recurring = [line for line, streams in line_streams.items() if len(streams) >= 2]
+    return TalkingPoints(
+        msgs=sum(line_msgs[line] for line in recurring),
+        streams=len(set().union(*(line_streams[line] for line in recurring))) if recurring else 0,
+        lines=sum(1 for line in recurring if len(line_streams[line]) >= min_line_streams),
+    )
+
+
 def has_glued_lines(text: str) -> bool:
     return bool(_GLUED.search(text))
 

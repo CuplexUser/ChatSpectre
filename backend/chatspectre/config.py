@@ -56,6 +56,14 @@ class AnalysisParams:
     script_min_rotations: int = 3  # copies posted with other script lines in between (A..B..A)
     script_min_ordered: int = 3  # recurring steps between script lines (A->B again), i.e. a fixed order
     script_min_gap_s: int = 180  # a copy only counts toward a script if it comes back after this long
+    # Talking points: the same lines, exact or reworded, brought back in stream after stream
+    talking_similarity: float = 0.8  # embedding cosine for two texts to count as the same line
+    talking_min_streams: int = 8  # streams in which one of its recurring lines turns up
+    talking_min_lines: int = 3  # distinct lines that each come back in 3 or more streams
+    talking_min_share: float = 0.4  # ...and recurring lines are this share of all its messages
+    talking_min_msgs: int = 30  # ...and this many messages: recycling is a habit, not a point made now and then
+    talking_heavy_streams: int = 15
+    talking_heavy_lines: int = 5
 
     # Conversation
     ignored_min_replies: int = 5  # replies received from others...
@@ -65,6 +73,7 @@ class AnalysisParams:
     converse_min_partners: int = 3  # replying to this many different accounts lowers the score
     ignored_min_long_share: float = 0.3  # "ignores replies" only for accounts that mostly post long messages
     self_correct_min: int = 2  # typo fixes like "they*" right after a message lower the score
+    superchat_min: int = 3  # paying for this many super chats lowers the score
 
     # Copying by hand (lowers the score): passages split over messages, lines run together
     continuation_max_gap_s: int = 10

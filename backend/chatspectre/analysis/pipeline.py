@@ -33,6 +33,7 @@ from .text_features import (
     paste_stats,
     repeat_stats,
     ring_key,
+    talking_points,
 )
 from .topic_timing import joins_after_chapter, topic_context, topic_join_ratio
 
@@ -95,7 +96,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
 
     # 2. Load messages once.
     rows = conn.execute(
-        """SELECT m.author_id, m.video_id, m.ts_us, m.offset_ms, m.text_id, m.raw_text, m.author_badges, s.channel_id
+        """SELECT m.author_id, m.video_id, m.ts_us, m.offset_ms, m.text_id, m.raw_text, m.author_badges, m.msg_type, s.channel_id
            FROM messages m JOIN streams s ON s.video_id = m.video_id
            ORDER BY m.video_id, m.ts_us"""
     ).fetchall()
@@ -106,6 +107,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
     times: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))  # author -> video -> secs
     offsets: dict[tuple[str, str], list[int]] = defaultdict(list)  # (author, video) -> offset ms
     author_texts: dict[str, list[int]] = defaultdict(list)
+    stream_texts: dict[str, list[tuple[str, int]]] = defaultdict(list)  # author -> (video, text_id), for talking points
     text_authors: dict[int, set[str]] = defaultdict(set)
     text_streams: dict[int, set[str]] = defaultdict(set)
     stream_channel: dict[str, str] = {}
@@ -114,6 +116,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
     # (time s, text, text_id if long enough to judge repeats) per author per stream, in posting order.
     posts: dict[str, dict[str, list[tuple[float, str, int | None]]]] = defaultdict(lambda: defaultdict(list))
     polished: dict[str, int] = defaultdict(int)
+    superchats: dict[str, int] = defaultdict(int)
     em_dashes: dict[str, int] = defaultdict(int)
     text_tokens: dict[int, int] = {}
     key_of_text: dict[int, str | None] = {}
@@ -150,6 +153,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
         if author not in first_ts or r["ts_us"] < first_ts[author]:
             first_ts[author] = r["ts_us"]
         raw = r["raw_text"] or ""
+        superchats[author] += r["msg_type"] == "superchat"
         if len(raw) >= p.long_msg_chars and is_polished(raw):
             polished[author] += 1
         if has_em_dash(raw):
@@ -176,6 +180,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
                 key_original.setdefault(key, raw)
                 key_msgs.append((key, author, video, r["ts_us"]))
             author_texts[author].append(r["text_id"])
+            stream_texts[author].append((video, r["text_id"]))
             text_authors[r["text_id"]].add(author)
             text_streams[r["text_id"]].add(video)
         posts[author][video].append((r["ts_us"] / 1e6, raw, judged_tid))
@@ -366,6 +371,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
         ps = paste_stats(paste_input[author], p.long_msg_chars, p.max_typing_cps)
         rs = repeat_stats(repeat_input[author], p.script_min_gap_s)
         n_polished = polished.get(author, 0)
+        tp = talking_points(stream_texts[author], vector_of, p.talking_similarity) if len(per_stream) > 1 else None
         signals = AuthorSignals(
             msg_count=tf.msg_count,
             n_iats=tf.n_iats,
@@ -391,6 +397,9 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
             max_repeats=rs.max_repeats,
             rotating_repeats=rs.rotating_repeats,
             ordered_repeats=rs.ordered_repeats,
+            talking_msgs=tp.msgs if tp else 0,
+            talking_streams=tp.streams if tp else 0,
+            talking_lines=tp.lines if tp else 0,
             replies_sent=replies_sent.get(author, 0),
             reply_partners=len(reply_partners.get(author, ())),
             replies_received=replies_received.get(author, 0),
@@ -401,6 +410,7 @@ def _run(conn: sqlite3.Connection, run_id: int, p: AnalysisParams, embedder: Emb
             em_dash_msgs=em_dashes.get(author, 0),
             burst_chars=burst_chars.get(author, 0),
             self_corrections=corrections.get(author, 0),
+            superchats=superchats.get(author, 0),
             ring_id=ring_of.get(author),
             ring_partners=ring_info[author][0] if author in ring_info else [],
             ring_shared_texts=ring_info[author][1] if author in ring_info else 0,

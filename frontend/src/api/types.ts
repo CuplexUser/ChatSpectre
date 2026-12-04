@@ -320,6 +320,16 @@ export interface Ring {
   members: RingMember[];
   texts?: { text: string; n_authors: number; n_msgs: number }[];
   channels?: { channel_id: string; title: string }[];
+  /** Only from /authors/{id}/ring: the members posting the same texts as that account. */
+  partners?: RingPartner[];
+  /** Texts two accounts must share to count as copies of each other in this run. */
+  min_shared?: number;
+}
+
+export interface RingPartner extends RingMember {
+  /** Texts this member shares with the account the ring was looked up for. */
+  shared_with: number;
+  texts: string[];
 }
 
 export interface Rings {

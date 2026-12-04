@@ -2,6 +2,8 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
+import Collapse from "@mui/material/Collapse";
+import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import List from "@mui/material/List";
 import ListItem from "@mui/material/ListItem";
@@ -14,11 +16,15 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
+import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+import { useState } from "react";
 import { BarChart } from "@mui/x-charts/BarChart";
 import { ScatterChart } from "@mui/x-charts/ScatterChart";
 import { Link as RouterLink, useParams } from "react-router";
 import { useAuthor, useAuthorRing } from "../api/client";
+import type { Ring, RingPartner } from "../api/types";
 import { Disclaimer, fmtWeight, Loading, PageHeader, QueryError, ScoreChip, Section, StatTile } from "../components/common";
 import { fmtAge, fmtDay, fmtNum, fmtOffset, fmtTimeUs, ytChannel, ytWatch } from "../lib/format";
 import { useViz } from "../modeContext";
@@ -125,31 +131,7 @@ export function AuthorPage() {
         <Disclaimer />
       </Section>
 
-      {ring.data && (
-        <Section
-          title={`Copy ring: ${ring.data.n_members} accounts posting ${ring.data.n_texts} of the same texts`}
-          actions={
-            <Link component={RouterLink} to={`/rings#ring-${ring.data.ring_id}`} variant="body2">
-              See the shared texts
-            </Link>
-          }
-        >
-          <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
-            {ring.data.members
-              .filter((m) => m.author_id !== author.author_id)
-              .map((m) => (
-                <Chip
-                  key={m.author_id}
-                  component={RouterLink}
-                  to={`/accounts/${m.author_id}`}
-                  clickable
-                  variant="outlined"
-                  label={`${m.display_name ?? m.author_id} · ${m.shared_texts} shared`}
-                />
-              ))}
-          </Stack>
-        </Section>
-      )}
+      {ring.data && <CopyAccounts ring={ring.data} authorId={author.author_id} flagScore={flag_score} />}
 
       {typing.points.length > 0 && (
         <Section title="Message length vs time since the previous message">
@@ -293,6 +275,116 @@ export function AuthorPage() {
           </Table>
         </Box>
       </Section>
+    </>
+  );
+}
+
+/** Every account that posts the same texts as this one, with the texts, and the rest of its copy ring. */
+function CopyAccounts({ ring, authorId, flagScore }: { ring: Ring; authorId: string; flagScore: number }) {
+  const partners = ring.partners ?? [];
+  const linked = new Set(partners.map((p) => p.author_id));
+  const others = ring.members.filter((m) => m.author_id !== authorId && !linked.has(m.author_id));
+  const plural = partners.length === 1 ? "account posts" : "accounts post";
+  return (
+    <Section
+      title={`Copy accounts: ${partners.length} ${plural} the same texts as this one`}
+      actions={
+        <Link component={RouterLink} to={`/rings#ring-${ring.ring_id}`} variant="body2">
+          See the whole ring ({ring.n_members} accounts, {ring.n_texts} texts)
+        </Link>
+      }
+    >
+      {partners.length > 0 && (
+        <Box sx={{ overflowX: "auto" }}>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell sx={{ width: 40 }} />
+                <TableCell>Account</TableCell>
+                <TableCell>Score</TableCell>
+                <TableCell align="right">Same texts</TableCell>
+                <TableCell align="right">Msgs</TableCell>
+                <TableCell>Created</TableCell>
+                <TableCell>Example</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {partners.map((p) => (
+                <PartnerRow key={p.author_id} partner={p} flagScore={flagScore} />
+              ))}
+            </TableBody>
+          </Table>
+        </Box>
+      )}
+      {others.length > 0 && (
+        <>
+          <Typography variant="body2" sx={{ color: "text.secondary", mt: partners.length ? 2 : 0, mb: 1 }}>
+            In the same ring through other accounts, without a text in common with this one:
+          </Typography>
+          <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
+            {others.map((m) => (
+              <Chip
+                key={m.author_id}
+                component={RouterLink}
+                to={`/accounts/${m.author_id}`}
+                clickable
+                size="small"
+                variant="outlined"
+                label={m.display_name ?? m.author_id}
+              />
+            ))}
+          </Stack>
+        </>
+      )}
+    </Section>
+  );
+}
+
+function PartnerRow({ partner: p, flagScore }: { partner: RingPartner; flagScore: number }) {
+  const [open, setOpen] = useState(false);
+  const label = open ? "Hide the shared texts" : `Show all ${p.texts.length} shared texts`;
+  return (
+    <>
+      <TableRow hover sx={{ "& > td": { borderBottom: open ? "unset" : undefined } }}>
+        <TableCell>
+          <Tooltip title={label}>
+            <IconButton size="small" aria-label={label} onClick={() => setOpen(!open)}>
+              {open ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />}
+            </IconButton>
+          </Tooltip>
+        </TableCell>
+        <TableCell sx={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          <Link component={RouterLink} to={`/accounts/${p.author_id}`}>
+            {p.display_name ?? p.author_id}
+          </Link>
+        </TableCell>
+        <TableCell>
+          <ScoreChip score={p.score} flagScore={flagScore} />
+        </TableCell>
+        <TableCell align="right" sx={{ fontVariantNumeric: "tabular-nums" }}>
+          {p.shared_with}
+        </TableCell>
+        <TableCell align="right" sx={{ fontVariantNumeric: "tabular-nums" }}>
+          {fmtNum(p.msg_count)}
+        </TableCell>
+        <TableCell sx={{ whiteSpace: "nowrap" }}>{p.missing ? "gone" : fmtDay(p.created_at)}</TableCell>
+        <TableCell sx={{ maxWidth: 360, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          <ChatText text={p.texts[0] ?? ""} />
+        </TableCell>
+      </TableRow>
+      <TableRow>
+        <TableCell colSpan={7} sx={{ py: 0, ...(open ? {} : { borderBottom: "none" }) }}>
+          <Collapse in={open} unmountOnExit>
+            <List dense disablePadding sx={{ py: 1, pl: 5 }}>
+              {p.texts.map((t, i) => (
+                <ListItem key={i} disableGutters sx={{ overflowWrap: "anywhere" }}>
+                  <ListItemText primary={<ChatText text={t} />} />
+                </ListItem>
+              ))}
+            </List>
+          </Collapse>
+        </TableCell>
+      </TableRow>
     </>
   );
 }

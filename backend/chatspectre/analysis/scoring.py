@@ -37,6 +37,9 @@ class AuthorSignals:
     max_repeats: int = 0
     rotating_repeats: int = 0
     ordered_repeats: int = 0
+    talking_msgs: int = 0  # messages whose line, exact or reworded, also turns up in other streams
+    talking_streams: int = 0
+    talking_lines: int = 0  # distinct lines that come back in 3 or more streams
     replies_sent: int = 0
     reply_partners: int = 0
     replies_received: int = 0
@@ -47,6 +50,7 @@ class AuthorSignals:
     em_dash_msgs: int = 0
     burst_chars: int = 0  # most characters posted within the burst window
     self_corrections: int = 0  # typo fixes like "they*" right after a message
+    superchats: int = 0  # paid messages
     # Copy ring: other accounts posting several of the same distinct texts
     ring_id: int | None = None
     ring_partners: list[str] = field(default_factory=list)  # their display names
@@ -71,6 +75,8 @@ RULE_WEIGHTS: dict[str, float] = {
     "pasted": 1.5,
     "script_cycle": 3.0,
     "script_rotation": 2.0,
+    "talking_points_heavy": 2.0,
+    "talking_points": 1.0,
     "ignores_replies_heavy": 2.0,
     "ignores_replies": 1.0,
     "polished_prose": 1.0,
@@ -83,6 +89,7 @@ RULE_WEIGHTS: dict[str, float] = {
     "manual_copy": -1.5,
     "self_corrects": -1.5,
     "converses": -1.5,
+    "pays_superchats": -1.0,
 }
 
 # Rules that only describe how much, where, how new or what a name looks like: they add weight only to an account
@@ -182,6 +189,22 @@ def score_author(s: AuthorSignals, p: AnalysisParams) -> ScoreResult:
                 f"({s.rotating_repeats} reposts)",
             )
 
+    # A viewer has a greeting or a pet phrase. An account working talking points brings several lines back, as is
+    # or reworded, in stream after stream, and they make up much of what it says.
+    talking_share = s.talking_msgs / s.msg_count if s.msg_count else 0.0
+    if (
+        s.talking_msgs >= p.talking_min_msgs
+        and s.talking_streams >= p.talking_min_streams
+        and s.talking_lines >= p.talking_min_lines
+        and talking_share >= p.talking_min_share
+    ):
+        heavy = s.talking_streams >= p.talking_heavy_streams and s.talking_lines >= p.talking_heavy_lines
+        add(
+            "talking_points_heavy" if heavy else "talking_points",
+            f"Works talking points: {s.talking_lines} lines come back, as is or reworded, across "
+            f"{s.talking_streams} streams ({talking_share:.0%} of its messages)",
+        )
+
     # Only telling for accounts that broadcast long messages: a chatty person often answers by name, not @handle.
     long_share = s.long_msgs / s.msg_count if s.msg_count else 0.0
     if s.replies_sent == 0 and s.msg_count >= p.min_msgs_for_iat and long_share >= p.ignored_min_long_share:
@@ -246,5 +269,9 @@ def score_author(s: AuthorSignals, p: AnalysisParams) -> ScoreResult:
     # Holding conversations with several people is what real viewers do and scripts rarely manage.
     if reasons and s.reply_partners >= p.converse_min_partners:
         add("converses", f"Talks with others: replied to {s.reply_partners} different accounts")
+
+    # Paying for super chats again and again costs real money; scripts and throwaway accounts seldom do.
+    if reasons and s.superchats >= p.superchat_min:
+        add("pays_superchats", f"Paid for {s.superchats} super chats")
 
     return ScoreResult(score=max(0.0, round(sum(r.weight for r in reasons), 2)), reasons=reasons)

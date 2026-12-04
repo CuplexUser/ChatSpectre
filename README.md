@@ -98,6 +98,7 @@ default weights in `RULE_WEIGHTS` in `backend/chatspectre/analysis/scoring.py`; 
 | high / heavy volume | 1.0 / 2.0 | 1,500+ / 3,000+ characters in one stream and 10× / 25× the stream's median account (supporting) |
 | repeating script | 3.0 | reposts 3+ different texts in rotation, coming back 3+ minutes later, in the same order |
 | rotates canned msgs | 2.0 | reposts 3+ different texts in rotation (A…B…A), 3+ minutes apart, in no fixed order |
+| talking points / many talking points | 1.0 / 2.0 | 3+ / 5+ lines, as is or reworded, each come back in 3+ streams, recurring lines turn up in 8+ / 15+ streams, and they are 30+ messages and 40%+ of all it posts |
 | ignores replies | 1.0 / 2.0 | 5+ replies from 3+ accounts / 15+ from 8+, never replies to anyone, and 30%+ of its messages are long |
 | polished prose | 1.0 | 5+ long messages, 80%+ of them capitalized, punctuated, with no slang, emoji or casual spelling |
 | em-dashes | 1.0 | 2+ messages put an em-dash between words |
@@ -110,6 +111,7 @@ default weights in `RULE_WEIGHTS` in `backend/chatspectre/analysis/scoring.py`; 
 | account gone | 1.5 | the channel has been terminated or hidden |
 | young / brand-new account | 1.0 / 1.5 | under 60 / 7 days old (supporting) |
 | converses | −1.5 | replied to 3+ different accounts: real viewers talk to each other, scripts rarely do |
+| pays super chats | −1.0 | paid for 3+ super chats |
 | fixes typos | −1.5 | 2+ corrections like "they*" right after its own message |
 | copies by hand | −1.5 | a large share of its long messages are passages split mid-sentence over several messages, or have line breaks lost in copying ("togetherPushing") |
 

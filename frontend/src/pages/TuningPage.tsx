@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import Accordion from "@mui/material/Accordion";
 import AccordionDetails from "@mui/material/AccordionDetails";
 import AccordionSummary from "@mui/material/AccordionSummary";
@@ -7,6 +7,7 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import FormControl from "@mui/material/FormControl";
+import InputBase from "@mui/material/InputBase";
 import InputLabel from "@mui/material/InputLabel";
 import LinearProgress from "@mui/material/LinearProgress";
 import Link from "@mui/material/Link";
@@ -66,6 +67,8 @@ const AXIS_LABELS: Record<string, string> = {
   repeated_texts: "Different texts reposted",
   rotating_repeats: "Rotating reposts",
   ordered_repeats: "Reposts in a fixed order",
+  talking_streams: "Streams with recurring lines",
+  talking_lines: "Lines brought back in 3+ streams",
   replies_received: "Replies received",
   replies_sent: "Replies sent",
   reply_partners: "Accounts replied to",
@@ -76,6 +79,8 @@ const AXIS_LABELS: Record<string, string> = {
   continuations: "Passages split over messages",
   glued_msgs: "Messages with lost line breaks",
   self_corrections: "Typo fixes",
+  superchats: "Super chats paid",
+  talking_msgs: "Messages on recurring lines",
   ring_shared_texts: "Texts shared within a ring",
 };
 
@@ -118,7 +123,8 @@ function Tuner({ meta }: { meta: TuningMeta }) {
     [meta.rules, base.rule_weights],
   );
   const value = (key: string) => overrides.params[key] ?? base[key];
-  const weight = (rule: string) => overrides.weights[rule] ?? baseWeights[rule];
+  // Stable between unrelated changes, so the results panel only redraws when weights or the re-score change.
+  const weight = useCallback((rule: string) => overrides.weights[rule] ?? baseWeights[rule], [overrides.weights, baseWeights]);
 
   const scoringKeys = useMemo(() => new Set(meta.scoring.map((s) => s.key)), [meta.scoring]);
   // Only scoring settings change a re-score; measurement settings wait for a new run.
@@ -298,6 +304,83 @@ function fmtValue(v: number, step: number) {
   return fmtNum(v, digits);
 }
 
+/** Keeps a value within [min, max] and on the step grid, without float noise like 0.30000000000000004. */
+function snap(v: number, min: number, max: number, step: number) {
+  const decimals = (String(step).split(".")[1] ?? "").length;
+  const stepped = min + Math.round((Math.min(max, Math.max(min, v)) - min) / step) * step;
+  return Number(stepped.toFixed(decimals));
+}
+
+/**
+ * A slider that only tells the page when the drag ends. Each change re-scores the run and redraws the results, so
+ * passing every tick of a drag up the tree makes the slider lag far behind the pointer.
+ */
+function useDraft(value: number, commit: (v: number) => void) {
+  const [draft, setDraft] = useState<number | null>(null);
+  return {
+    shown: draft ?? value,
+    slide: (v: number) => setDraft(v),
+    release: (v: number) => {
+      setDraft(null);
+      if (v !== value) commit(v);
+    },
+  };
+}
+
+/** Type an exact value: applied on Enter or when the field loses focus, Escape cancels. */
+function NumberInput({
+  value,
+  min,
+  max,
+  step,
+  label,
+  color,
+  onCommit,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  label: string;
+  color: string;
+  onCommit: (v: number) => void;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const plain = String(snap(value, min, max, step));
+  const commit = () => {
+    if (text === null) return;
+    const n = Number(text.trim().replace(",", "."));
+    setText(null);
+    if (text.trim() !== "" && Number.isFinite(n)) {
+      const v = snap(n, min, max, step);
+      if (v !== value) onCommit(v);
+    }
+  };
+  return (
+    <InputBase
+      value={text ?? plain}
+      onChange={(e) => setText(e.target.value)}
+      onFocus={(e) => e.target.select()}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        if (e.key === "Escape") setText(null);
+      }}
+      inputProps={{ inputMode: step >= 1 ? "numeric" : "decimal", "aria-label": label, title: `${min} to ${max}` }}
+      sx={{
+        width: 64,
+        fontSize: "body2.fontSize",
+        color,
+        "& input": { textAlign: "right", fontVariantNumeric: "tabular-nums", py: 0.25, px: 0.75 },
+        border: 1,
+        borderColor: "divider",
+        borderRadius: 1,
+        "&.Mui-focused": { borderColor: "primary.main" },
+      }}
+    />
+  );
+}
+
 function SettingSlider({
   setting: s,
   value,
@@ -310,37 +393,46 @@ function SettingSlider({
   onChange: (key: string, v: number) => void;
 }) {
   const changed = value !== base;
+  const draft = useDraft(value, (v) => onChange(s.key, v));
   return (
     <Box sx={{ mb: 0.5 }}>
-      <Stack direction="row" sx={{ alignItems: "baseline", gap: 1 }}>
+      <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
         <Tooltip title={s.help || ""} placement="top-start">
           <Typography variant="body2" sx={{ flex: 1, fontWeight: changed ? 600 : 400 }}>
             {s.label}
           </Typography>
         </Tooltip>
-        <Typography variant="body2" sx={{ fontVariantNumeric: "tabular-nums", color: changed ? "secondary.main" : "text.secondary" }}>
-          {fmtValue(value, s.step)}
-          {changed && (
-            <Box component="span" sx={{ color: "text.secondary" }}>
-              {" "}
-              (was {fmtValue(base, s.step)})
-            </Box>
-          )}
-        </Typography>
+        {changed && (
+          <Typography variant="caption" sx={{ color: "text.secondary", whiteSpace: "nowrap" }}>
+            was {fmtValue(base, s.step)}
+          </Typography>
+        )}
+        <NumberInput
+          value={draft.shown}
+          min={s.min}
+          max={s.max}
+          step={s.step}
+          label={s.label}
+          color={changed ? "secondary.main" : "text.secondary"}
+          onCommit={(v) => onChange(s.key, v)}
+        />
       </Stack>
       <Slider
         size="small"
         min={s.min}
         max={s.max}
         step={s.step}
-        value={value}
-        onChange={(_, v) => onChange(s.key, v as number)}
+        value={draft.shown}
+        onChange={(_, v) => draft.slide(v as number)}
+        onChangeCommitted={(_, v) => draft.release(v as number)}
         aria-label={s.label}
         sx={{ py: 1 }}
       />
     </Box>
   );
 }
+
+const WEIGHT_RANGE = { min: -4, max: 5, step: 0.25 };
 
 function RuleRow({
   rule,
@@ -359,6 +451,7 @@ function RuleRow({
 }) {
   const on = weight !== 0;
   const changed = weight !== base;
+  const draft = useDraft(weight, (w) => onChange(rule, w));
   return (
     <Box sx={{ mb: 0.25 }}>
       <Stack direction="row" sx={{ alignItems: "center", gap: 0.5 }}>
@@ -373,21 +466,27 @@ function RuleRow({
             {ruleLabel(rule)}
           </Typography>
         </Tooltip>
-        <Typography
-          variant="body2"
-          sx={{ fontVariantNumeric: "tabular-nums", minWidth: 40, textAlign: "right", color: changed ? "secondary.main" : "text.secondary" }}
-        >
-          {on ? fmtWeight(weight) : "off"}
-        </Typography>
+        {on ? (
+          <NumberInput
+            value={draft.shown}
+            {...WEIGHT_RANGE}
+            label={`Weight of ${ruleLabel(rule)}`}
+            color={changed ? "secondary.main" : "text.secondary"}
+            onCommit={(w) => onChange(rule, w)}
+          />
+        ) : (
+          <Typography variant="body2" sx={{ minWidth: 64, textAlign: "right", color: changed ? "secondary.main" : "text.secondary" }}>
+            off
+          </Typography>
+        )}
       </Stack>
       {on && (
         <Slider
           size="small"
-          min={-4}
-          max={5}
-          step={0.25}
-          value={weight}
-          onChange={(_, v) => onChange(rule, v as number)}
+          {...WEIGHT_RANGE}
+          value={draft.shown}
+          onChange={(_, v) => draft.slide(v as number)}
+          onChangeCommitted={(_, v) => draft.release(v as number)}
           aria-label={`Weight of ${ruleLabel(rule)}`}
           sx={{ py: 0.75, ml: 5.5, width: "calc(100% - 44px)" }}
         />
@@ -396,7 +495,7 @@ function RuleRow({
   );
 }
 
-function Results({
+const Results = memo(function Results({
   data,
   signals,
   meta,
@@ -507,7 +606,7 @@ function Results({
       </Box>
     </>
   );
-}
+});
 
 function SignalScatter({ signals, scores, flagScore }: { signals: TuningSignals; scores: Record<string, number>; flagScore: number }) {
   const viz = useViz();
