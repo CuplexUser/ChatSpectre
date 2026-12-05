@@ -75,7 +75,7 @@ export function StreamDetailPage() {
               <Button variant="contained" color="warning" onClick={() => stop.mutate(videoId)}>
                 Stop recording
               </Button>
-            ) : (
+            ) : s.live_status === "unavailable" ? null : (
               <Button variant="contained" onClick={() => record.mutate(videoId)}>
                 {s.live_status === "upcoming" ? "Record when live" : s.live_status === "live" ? "Record" : "Fetch replay"}
               </Button>

@@ -92,10 +92,31 @@ def upsert_videos(conn: sqlite3.Connection, channel_id: str, videos: list[dict[s
     return len(videos)
 
 
+def mark_unavailable(conn: sqlite3.Connection, ids: list[str]) -> None:
+    """Flag known streams that videos.list no longer returns (deleted or made private, e.g. a cancelled
+    scheduled stream). They would otherwise stay 'upcoming' or 'live' forever. A queued recording for one
+    can never start, so it ends with an error."""
+    now = utcnow()
+    with transaction(conn):
+        for video_id in ids:
+            conn.execute(
+                """UPDATE streams SET live_status = 'unavailable', updated_at = ?,
+                     record_state = CASE WHEN record_state = 'queued' THEN 'error' ELSE record_state END,
+                     record_error = CASE WHEN record_state = 'queued' THEN 'Video is no longer available'
+                                         ELSE record_error END
+                   WHERE video_id = ?""",
+                (now, video_id),
+            )
+
+
 def _update_in_chunks(conn: sqlite3.Connection, api: YouTubeApi, channel_id: str, ids: list[str]) -> int:
     total = 0
     for start in range(0, len(ids), 50):
-        total += upsert_videos(conn, channel_id, api.videos(ids[start : start + 50]))
+        chunk = ids[start : start + 50]
+        videos = api.videos(chunk)
+        total += upsert_videos(conn, channel_id, videos)
+        returned = {video["id"] for video in videos}
+        mark_unavailable(conn, [vid for vid in chunk if vid not in returned])
     return total
 
 

@@ -53,3 +53,23 @@ def test_backfill_falls_back_to_uploads_without_live_playlist(conn):
     assert tuple(conn.execute("SELECT live_backfill_token, backfill_token FROM channels").fetchone()) == ("NONE", "END")
     assert backfill_channel(conn, api, CHANNEL) == 0
     assert api.playlists == ["UULV" + CHANNEL[2:], "UU" + CHANNEL[2:]]  # 404 is remembered
+
+
+def test_refresh_marks_streams_youtube_no_longer_returns(conn, monkeypatch):
+    from chatspectre.collect import discovery
+
+    _add_channel(conn)
+    for vid, record_state in (("gone", "queued"), ("kept", "none")):
+        conn.execute(
+            "INSERT INTO streams(video_id, channel_id, live_status, record_state) VALUES(?, ?, 'upcoming', ?)",
+            (vid, CHANNEL, record_state),
+        )
+    monkeypatch.setattr(discovery, "fetch_rss_video_ids", lambda _: [])
+
+    class Api(FakeApi):
+        def videos(self, ids):
+            return [v for v in super().videos(ids) if v["id"] != "gone"]
+
+    discovery.refresh_channel(conn, Api(), CHANNEL)
+    rows = {r[0]: tuple(r)[1:] for r in conn.execute("SELECT video_id, live_status, record_state FROM streams")}
+    assert rows == {"gone": ("unavailable", "error"), "kept": ("completed", "none")}

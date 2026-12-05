@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS streams (
     title            TEXT,
     description      TEXT,
     published_at     TEXT,
-    live_status      TEXT NOT NULL DEFAULT 'none',   -- upcoming | live | completed | none
+    live_status      TEXT NOT NULL DEFAULT 'none',   -- upcoming | live | completed | unavailable | none
     scheduled_start  TEXT,
     actual_start     TEXT,
     actual_end       TEXT,

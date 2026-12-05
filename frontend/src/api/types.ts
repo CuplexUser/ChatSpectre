@@ -1,6 +1,6 @@
 // Response shapes of the FastAPI backend (backend/chatspectre/api).
 
-export type LiveStatus = "upcoming" | "live" | "completed" | "none";
+export type LiveStatus = "upcoming" | "live" | "completed" | "unavailable" | "none";
 export type RecordState = "none" | "queued" | "recording" | "stopping" | "done" | "error" | "stopped";
 
 export interface Channel {

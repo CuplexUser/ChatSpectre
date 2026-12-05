@@ -87,6 +87,7 @@ const LIVE_COLORS: Record<LiveStatus, "error" | "info" | "default"> = {
   live: "error",
   upcoming: "info",
   completed: "default",
+  unavailable: "default",
   none: "default",
 };
 

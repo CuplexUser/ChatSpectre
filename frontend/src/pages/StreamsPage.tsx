@@ -105,6 +105,7 @@ export function StreamsPage() {
               Stop
             </Button>
           );
+        if (row.live_status === "unavailable") return null;
         const label =
           row.live_status === "upcoming" ? "Record when live" : row.live_status === "live" ? "Record" : row.msg_count ? "Re-fetch" : "Fetch replay";
         return (
