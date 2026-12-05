@@ -103,11 +103,13 @@ export const useTimeline = (videoId: string, bucketS: number) =>
 export const usePeriEvent = (videoId: string) =>
   useQuery({ queryKey: ["peri", videoId], queryFn: get<PeriEvent>(`/api/streams/${videoId}/peri-event`) });
 
-export const useStreamMessages = (videoId: string, flaggedOnly: boolean) =>
+/** The first or last 5,000 messages of a stream. `polling` refreshes them while a recording is adding more. */
+export const useStreamMessages = (videoId: string, flaggedOnly: boolean, order: "asc" | "desc", polling: boolean) =>
   useQuery({
-    queryKey: ["messages", videoId, flaggedOnly],
-    queryFn: get<StreamMessage[]>(`/api/streams/${videoId}/messages`, { limit: 5000, flagged_only: flaggedOnly }),
-    refetchInterval: 10000,
+    queryKey: ["messages", videoId, flaggedOnly, order],
+    queryFn: get<StreamMessage[]>(`/api/streams/${videoId}/messages`, { limit: 5000, flagged_only: flaggedOnly, order }),
+    placeholderData: keepPreviousData,
+    refetchInterval: polling ? 5000 : false,
   });
 
 export interface AuthorQuery {

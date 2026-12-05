@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
@@ -138,7 +140,9 @@ def messages(
     limit: int = Query(500, ge=1, le=5000),
     flagged_only: bool = False,
     author_id: str | None = None,
+    order: Literal["asc", "desc"] = "asc",
 ) -> list[dict]:
+    """Chat messages in stream order; order=desc returns the newest `limit` messages, newest first."""
     run_id = latest_run_id(conn)
     where = ["m.video_id = ?", "COALESCE(m.offset_ms, 0) > ?"]
     params: list = [run_id, video_id, after_ms]
@@ -157,7 +161,7 @@ def messages(
                 JOIN authors a ON a.author_id = m.author_id
                 LEFT JOIN author_features f ON f.author_id = m.author_id AND f.run_id = ?
                 WHERE {' AND '.join(where)}
-                ORDER BY m.offset_ms, m.ts_us LIMIT ?""",
+                ORDER BY m.offset_ms {order}, m.ts_us {order} LIMIT ?""",
             params,
         )
     )

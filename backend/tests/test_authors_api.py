@@ -48,3 +48,20 @@ def test_filter_without_a_value_is_ignored(run):
 def test_unknown_filter_field_is_rejected(run):
     with pytest.raises(HTTPException):
         _list(run, filters=json.dumps([{"field": "1; DROP TABLE authors", "operator": "=", "value": 1}]))
+
+
+def test_stream_messages_newest_first_returns_the_latest(run):
+    from chatspectre.api.routes_streams import messages
+
+    run.execute("INSERT INTO channels(channel_id, title, added_at) VALUES('UCx', 'X', ?)", (utcnow(),))
+    run.execute("INSERT INTO streams(video_id, channel_id) VALUES('v', 'UCx')")
+    for i in range(5):
+        run.execute(
+            "INSERT INTO messages(message_id, video_id, author_id, raw_text, ts_us, offset_ms, msg_type) "
+            "VALUES(?, 'v', 'a', ?, ?, ?, 'text')",
+            (f"m{i}", f"msg {i}", i * 1000, i * 1000),
+        )
+    def ids(order):
+        return [m["message_id"] for m in messages("v", run, limit=2, flagged_only=False, author_id=None, order=order)]
+    assert ids("asc") == ["m0", "m1"]
+    assert ids("desc") == ["m4", "m3"]

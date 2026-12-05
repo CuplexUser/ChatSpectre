@@ -14,12 +14,13 @@ import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import { LineChart } from "@mui/x-charts/LineChart";
 import { BarChart } from "@mui/x-charts/BarChart";
 import { ChartsReferenceLine } from "@mui/x-charts/ChartsReferenceLine";
-import { DataGrid, type GridColDef } from "@mui/x-data-grid";
+import { DataGrid, type GridColDef, type GridPaginationModel } from "@mui/x-data-grid";
 import { ColumnsButton, useFitColumns, type Priorities } from "../components/FitColumns";
 import { Link as RouterLink, useParams } from "react-router";
 import {
@@ -107,7 +108,12 @@ export function StreamDetailPage() {
 
       <TimelineSection videoId={videoId} />
       <PeriEventSection videoId={videoId} />
-      <MessagesSection videoId={videoId} flagScore={flagScore} />
+      <MessagesSection
+        videoId={videoId}
+        flagScore={flagScore}
+        live={s.live_status === "live"}
+        recording={s.record_state === "recording"}
+      />
     </>
   );
 }
@@ -287,9 +293,29 @@ function PeriEventSection({ videoId }: { videoId: string }) {
 // Which chat log columns stay when the table is narrow: 0 always, then lowest first.
 const LOG_PRIORITIES: Priorities = { offset_ms: 0, display_name: 0, raw_text: 0, score: 1 };
 
-function MessagesSection({ videoId, flagScore }: { videoId: string; flagScore: number }) {
+function MessagesSection({
+  videoId,
+  flagScore,
+  live,
+  recording,
+}: {
+  videoId: string;
+  flagScore: number;
+  live: boolean;
+  recording: boolean;
+}) {
   const [flaggedOnly, setFlaggedOnly] = useState(false);
-  const messages = useStreamMessages(videoId, flaggedOnly);
+  // A live chat reads like a feed, newest on top; a finished one reads from the start.
+  const [order, setOrder] = useState<"asc" | "desc">(live || recording ? "desc" : "asc");
+  const [pagination, setPagination] = useState<GridPaginationModel>({ page: 0, pageSize: 100 });
+  // Newest first, each refresh pushes the rows down, so it waits while the reader is past page 1.
+  const paused = recording && order === "desc" && pagination.page > 0;
+  const messages = useStreamMessages(videoId, flaggedOnly, order, recording && !paused);
+  const toFirstPage = () => setPagination((p) => ({ ...p, page: 0 }));
+  const onPaginationChange = (model: GridPaginationModel) => {
+    if (paused && model.page === 0) void messages.refetch(); // catch up at once rather than at the next tick
+    setPagination(model);
+  };
 
   const columns: GridColDef<StreamMessage>[] = [
     {
@@ -340,8 +366,31 @@ function MessagesSection({ videoId, flagScore }: { videoId: string; flagScore: n
       actions={
         <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
           {fit.needed && <ColumnsButton fit={fit} />}
+          {paused && (
+            <Tooltip title="New messages would push these rows down, so the log stops refreshing while you read past page 1">
+              <Chip
+                size="small"
+                color="warning"
+                variant="outlined"
+                label="Refresh paused · back to newest"
+                onClick={() => onPaginationChange({ ...pagination, page: 0 })}
+              />
+            </Tooltip>
+          )}
+          <ToggleButtonGroup size="small" exclusive value={order} onChange={(_, v) => {
+              if (v) {
+                setOrder(v);
+                toFirstPage();
+              }
+            }}>
+            <ToggleButton value="desc">Newest first</ToggleButton>
+            <ToggleButton value="asc">Oldest first</ToggleButton>
+          </ToggleButtonGroup>
           <FormControlLabel
-            control={<Switch size="small" checked={flaggedOnly} onChange={(_, v) => setFlaggedOnly(v)} />}
+            control={<Switch size="small" checked={flaggedOnly} onChange={(_, v) => {
+                  setFlaggedOnly(v);
+                  toFirstPage();
+                }} />}
             label="Flagged accounts only"
           />
         </Stack>
@@ -355,6 +404,8 @@ function MessagesSection({ videoId, flagScore }: { videoId: string; flagScore: n
           onColumnVisibilityModelChange={fit.onModelChange}
           getRowId={(r) => r.message_id}
           loading={messages.isPending}
+          paginationModel={pagination}
+          onPaginationModelChange={onPaginationChange}
           density="compact"
           disableRowSelectionOnClick
           hideFooterSelectedRowCount
@@ -365,7 +416,9 @@ function MessagesSection({ videoId, flagScore }: { videoId: string; flagScore: n
         />
       </Box>
       <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mt: 1 }}>
-        Shows up to 5,000 messages. Struck-through messages were deleted by a moderator.
+        Shows the {order === "desc" ? "newest" : "first"} 5,000 messages
+        {recording ? ", refreshed every 5 seconds while recording (paused past page 1 when newest is first)" : ""}. Struck-through messages were deleted by a
+        moderator.
       </Typography>
       <Disclaimer />
     </Section>
