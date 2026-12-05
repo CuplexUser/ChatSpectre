@@ -84,6 +84,50 @@ AUTHOR_SORTS = {
     "polished_share": "f.polished_share",
 }
 
+# Numeric columns the accounts table can filter on.
+AUTHOR_FILTERS = {**AUTHOR_SORTS, "replies_received": "f.replies_received", "replies_sent": "f.replies_sent"}
+_COMPARISONS = {"=": "=", "!=": "!=", ">": ">", ">=": ">=", "<": "<", "<=": "<="}
+
+
+def _author_filter_sql(raw: str | None) -> tuple[list[str], list]:
+    """Turn the table's column filters, a JSON list of {field, operator, value}, into SQL conditions."""
+    if not raw:
+        return [], []
+    try:
+        items = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(422, f"filters is not valid JSON: {exc}") from exc
+    if not isinstance(items, list):
+        raise HTTPException(422, "filters must be a list")
+    where: list[str] = []
+    params: list = []
+    for item in items:
+        col = AUTHOR_FILTERS.get(item.get("field")) if isinstance(item, dict) else None
+        if col is None:
+            raise HTTPException(422, f"Cannot filter on {item!r}")
+        op, value = item.get("operator"), item.get("value")
+        if op == "isEmpty":
+            where.append(f"{col} IS NULL")
+        elif op == "isNotEmpty":
+            where.append(f"{col} IS NOT NULL")
+        elif op == "isAnyOf":
+            values = [float(v) for v in (value or []) if v not in (None, "")]
+            if values:
+                where.append(f"{col} IN ({', '.join('?' * len(values))})")
+                params += values
+        elif op in _COMPARISONS:
+            if value in (None, ""):
+                continue  # the user has not typed a value yet
+            try:
+                number = float(value)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(422, f"Filter value {value!r} is not a number") from exc
+            where.append(f"{col} {_COMPARISONS[op]} ?")
+            params.append(number)
+        else:
+            raise HTTPException(422, f"Unknown filter operator {op!r}")
+    return where, params
+
 
 @router.get("/authors")
 def list_authors(
@@ -92,31 +136,43 @@ def list_authors(
     flagged_only: bool = False,
     search: str | None = None,
     video_id: str | None = None,
+    filters: str | None = None,
     sort: str = "score",
     order: Literal["asc", "desc"] = "desc",
     page: int = Query(0, ge=0),
     page_size: int = Query(50, ge=1, le=500),
 ) -> dict:
     run_id = _require_run(conn, run_id)
-    where, params = ["f.run_id = ?"], [run_id]
+    flag_score = run_flag_score(conn, run_id)
+    # The scope is the run, or one stream in it; the view narrows the scope with search, filters and the toggle.
+    scope, scope_params = ["f.run_id = ?"], [run_id]
+    if video_id:
+        scope.append("f.author_id IN (SELECT author_id FROM author_stream WHERE run_id = ? AND video_id = ?)")
+        scope_params += [run_id, video_id]
+    where, params = list(scope), list(scope_params)
     if flagged_only:
         where.append("f.score >= ?")
-        params.append(run_flag_score(conn, run_id))
+        params.append(flag_score)
     if search:
         where.append("(a.display_name LIKE ? OR a.author_id = ?)")
         params += [f"%{search}%", search]
-    if video_id:
-        where.append("f.author_id IN (SELECT author_id FROM author_stream WHERE run_id = ? AND video_id = ?)")
-        params += [run_id, video_id]
+    filter_where, filter_params = _author_filter_sql(filters)
+    where += filter_where
+    params += filter_params
     clause = " AND ".join(where)
     sort_col = AUTHOR_SORTS.get(sort, "f.score")
-    total = conn.execute(
-        f"SELECT COUNT(*) FROM author_features f JOIN authors a ON a.author_id = f.author_id WHERE {clause}", params
-    ).fetchone()[0]
+    from_sql = "FROM author_features f JOIN authors a ON a.author_id = f.author_id"
+    in_scope, flagged = conn.execute(
+        f"SELECT COUNT(*), COUNT(*) FILTER (WHERE f.score >= ?) {from_sql} WHERE {' AND '.join(scope)}",
+        [flag_score, *scope_params],
+    ).fetchone()
+    total, flagged_shown = conn.execute(
+        f"SELECT COUNT(*), COUNT(*) FILTER (WHERE f.score >= ?) {from_sql} WHERE {clause}", [flag_score, *params]
+    ).fetchone()
     items = rows(
         conn.execute(
             f"""SELECT f.*, a.display_name, a.created_at, a.subscriber_count, a.subs_hidden, a.missing
-                FROM author_features f JOIN authors a ON a.author_id = f.author_id
+                {from_sql}
                 WHERE {clause}
                 ORDER BY {sort_col} IS NULL, {sort_col} {order}, f.author_id
                 LIMIT ? OFFSET ?""",
@@ -126,7 +182,8 @@ def list_authors(
     return {
         "run_id": run_id,
         "total": total,
-        "flag_score": run_flag_score(conn, run_id),
+        "flag_score": flag_score,
+        "stats": {"in_scope": in_scope, "flagged": flagged, "shown": total, "flagged_shown": flagged_shown},
         "items": _decode_reasons(items),
     }
 

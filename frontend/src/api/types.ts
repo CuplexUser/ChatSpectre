@@ -155,6 +155,12 @@ export interface Page<T> {
   flag_score?: number;
 }
 
+export interface AuthorPage extends Page<AuthorRow> {
+  flag_score: number;
+  /** in_scope: accounts in the run (or stream); shown: those left after search, toggle and filters. */
+  stats: { in_scope: number; flagged: number; shown: number; flagged_shown: number };
+}
+
 export interface Author {
   author_id: string;
   display_name: string;

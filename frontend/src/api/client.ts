@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryKey 
 import type {
   AnalysisRun,
   AuthorDetail,
-  AuthorRow,
+  AuthorPage,
   Channel,
   ChannelOverlap,
   Chapter,
@@ -114,6 +114,8 @@ export interface AuthorQuery {
   flagged_only?: boolean;
   search?: string;
   video_id?: string;
+  /** JSON list of {field, operator, value} column filters. */
+  filters?: string;
   sort?: string;
   order?: "asc" | "desc";
   page?: number;
@@ -123,7 +125,7 @@ export interface AuthorQuery {
 export const useAuthors = (q: AuthorQuery) =>
   useQuery({
     queryKey: ["authors", q],
-    queryFn: get<Page<AuthorRow>>("/api/authors", { ...q }),
+    queryFn: get<AuthorPage>("/api/authors", { ...q }),
     placeholderData: (prev) => prev,
     retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 2,
   });
