@@ -9,11 +9,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from ..config import settings
 from ..db import connect, init_db
+from ..logs import mask_secrets
 from . import routes_analysis, routes_channels, routes_streams, routes_tuning
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    mask_secrets()
     conn = connect()
     init_db(conn)
     conn.close()

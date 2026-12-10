@@ -58,7 +58,8 @@ class YouTubeApi:
     def _get(self, resource: str, params: dict[str, Any], cost: int = 1) -> dict[str, Any]:
         if not self.api_key:
             raise YouTubeApiError("YOUTUBE_API_KEY is not set; add it to .env")
-        resp = self.client.get(f"{API_BASE}/{resource}", params={**params, "key": self.api_key})
+        # The key goes in a header, not the URL: URLs end up in logs and error messages.
+        resp = self.client.get(f"{API_BASE}/{resource}", params=params, headers={"X-Goog-Api-Key": self.api_key})
         add_quota(self.conn, cost)
         if resp.status_code != 200:
             try:

@@ -19,6 +19,7 @@ from .collect.recorder import Recorder
 from .collect.youtube_api import YouTubeApi
 from .config import settings
 from .db import connect, init_db, utcnow
+from .logs import mask_secrets
 
 log = logging.getLogger("chatspectre.worker")
 
@@ -146,6 +147,7 @@ class Supervisor:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    mask_secrets()
     supervisor = Supervisor()
 
     def _shutdown(*_: object) -> None:
