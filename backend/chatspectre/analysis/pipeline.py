@@ -12,7 +12,7 @@ from datetime import datetime
 import numpy as np
 
 from ..config import AnalysisParams, settings
-from ..db import transaction, utcnow
+from ..db import save_scores, transaction, utcnow
 from .clusters import paraphrase_clusters
 from .rings import find_rings
 from .embeddings import Embedder, embed_missing, load_embeddings
@@ -78,6 +78,7 @@ def run_analysis(
         "UPDATE analysis_runs SET status = 'done', finished_at = ?, summary = ? WHERE run_id = ?",
         (utcnow(), json.dumps(summary), run_id),
     )
+    save_scores(conn)
     _prune_old_runs(conn)
     return run_id
 

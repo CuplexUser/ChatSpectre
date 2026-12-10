@@ -73,3 +73,34 @@ def test_refresh_marks_streams_youtube_no_longer_returns(conn, monkeypatch):
     discovery.refresh_channel(conn, Api(), CHANNEL)
     rows = {r[0]: tuple(r)[1:] for r in conn.execute("SELECT video_id, live_status, record_state FROM streams")}
     assert rows == {"gone": ("unavailable", "error"), "kept": ("completed", "none")}
+
+
+def test_stream_start_places_waiting_room_messages(conn):
+    from chatspectre.collect.discovery import upsert_videos
+
+    _add_channel(conn)
+    conn.execute("INSERT INTO streams(video_id, channel_id, live_status) VALUES('v', ?, 'upcoming')", (CHANNEL,))
+    for mid, ts_us, offset in (("early", 1_699_999_940_000_000, None), ("placed", 1_700_000_001_000_000, 999)):
+        conn.execute(
+            "INSERT INTO messages(message_id, video_id, author_id, ts_us, offset_ms) VALUES(?, 'v', 'a', ?, ?)",
+            (mid, ts_us, offset),
+        )
+    video = {"id": "v", "snippet": {"liveBroadcastContent": "live"}}
+    upsert_videos(conn, CHANNEL, [{**video, "liveStreamingDetails": {}}])
+    assert conn.execute("SELECT offset_ms FROM messages WHERE message_id = 'early'").fetchone()[0] is None
+    upsert_videos(conn, CHANNEL, [{**video, "liveStreamingDetails": {"actualStartTime": "2023-11-14T22:13:20Z"}}])
+    assert dict(conn.execute("SELECT message_id, offset_ms FROM messages").fetchall()) == {"early": -60_000, "placed": 999}
+
+
+def test_recordings_on_unwatched_channels_are_still_rechecked(conn):
+    from chatspectre.collect.discovery import recheck_recordings
+
+    _add_channel(conn)
+    for vid, state in (("rec", "recording"), ("idle", "none")):
+        conn.execute(
+            "INSERT INTO streams(video_id, channel_id, live_status, record_state) VALUES(?, ?, 'live', ?)", (vid, CHANNEL, state)
+        )
+    assert recheck_recordings(conn, FakeApi()) == 0  # watched: the normal refresh covers it
+    conn.execute("UPDATE channels SET tracked = 0")
+    assert recheck_recordings(conn, FakeApi()) == 1
+    assert dict(conn.execute("SELECT video_id, live_status FROM streams").fetchall()) == {"rec": "completed", "idle": "live"}

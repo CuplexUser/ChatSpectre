@@ -13,7 +13,7 @@ import threading
 import time
 
 from .analysis.pipeline import run_analysis
-from .collect.discovery import backfill_channel, refresh_channel
+from .collect.discovery import backfill_channel, recheck_recordings, refresh_channel
 from .collect.enrich import enrich_authors
 from .collect.recorder import Recorder
 from .collect.youtube_api import YouTubeApi
@@ -59,6 +59,8 @@ class JobRunner(threading.Thread):
             for channel_id in ids:
                 n = refresh_channel(conn, api, channel_id)
                 log.info("Refreshed %s: %d videos checked", channel_id, n)
+            if not payload.get("channel_id"):
+                recheck_recordings(conn, api)
         elif kind == "backfill":
             n = backfill_channel(conn, api, payload["channel_id"], int(payload.get("pages", 1)))
             log.info("Backfilled %s: %d videos", payload["channel_id"], n)
@@ -114,9 +116,9 @@ class Supervisor:
         for video_id in [v for v, r in self.recorders.items() if not r.is_alive()]:
             del self.recorders[video_id]
 
-        # Start queued recordings once the stream is live (or already finished, for replays).
+        # Start queued recordings. An upcoming stream's chat is already open, so it is recorded from the waiting room on.
         for row in self.conn.execute(
-            "SELECT video_id FROM streams WHERE record_state = 'queued' AND live_status IN ('live', 'completed')"
+            "SELECT video_id FROM streams WHERE record_state = 'queued' AND live_status IN ('upcoming', 'live', 'completed')"
         ).fetchall():
             if row["video_id"] not in self.recorders:
                 rec = Recorder(row["video_id"])

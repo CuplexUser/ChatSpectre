@@ -141,6 +141,8 @@ export interface TypingPoint {
 }
 
 export interface AuthorRow extends AuthorFeatures {
+  high_score: number;
+  mean_score: number;
   display_name: string;
   created_at: string | null;
   subscriber_count: number | null;
@@ -186,6 +188,17 @@ export interface AuthorStream {
   duration_ms: number | null;
 }
 
+/** Something moderators did about an account: one message deleted, or a ban or time-out that removed several. */
+export interface ModerationEvent {
+  kind: "deleted" | "banned";
+  video_id: string;
+  stream_title: string | null;
+  channel_id: string;
+  channel_title: string | null;
+  ts_us: number | null;
+  messages: { message_id: string; raw_text: string; ts_us: number; offset_ms: number | null }[];
+}
+
 export interface AuthorDetail {
   author: Author;
   run_id: number | null;
@@ -211,6 +224,9 @@ export interface AuthorDetail {
     offset_ms: number | null;
     deleted: number;
   }[];
+  moderation: ModerationEvent[];
+  /** Over every analysis run since the account was first seen. */
+  score_history: { high: number; high_at: string | null; mean: number; runs: number };
 }
 
 export interface Cluster {
@@ -261,11 +277,27 @@ export interface CrossChannelAuthor {
   channel_titles: string | null;
 }
 
+/** A setting or rule weight that differs from its default. */
+export interface ChangedSetting {
+  key: string;
+  label: string;
+  /** Set for rule weights. */
+  rule?: string;
+  value: number;
+  default: number;
+}
+
+export interface RunSettings {
+  run_id: number | null;
+  changed: ChangedSetting[];
+}
+
 export interface AnalysisRun {
   run_id: number;
   started_at: string;
   finished_at: string | null;
   params: Record<string, number>;
+  changed: ChangedSetting[];
   status: "running" | "done" | "error";
   error: string | null;
   summary: Record<string, number> | null;

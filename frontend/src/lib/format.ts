@@ -52,6 +52,6 @@ export function fmtAge(days: number | null | undefined): string {
 }
 
 export const ytWatch = (videoId: string, offsetMs?: number | null) =>
-  `https://www.youtube.com/watch?v=${videoId}${offsetMs ? `&t=${Math.floor(offsetMs / 1000)}s` : ""}`;
+  `https://www.youtube.com/watch?v=${videoId}${offsetMs && offsetMs > 0 ? `&t=${Math.floor(offsetMs / 1000)}s` : ""}`;
 
 export const ytChannel = (channelId: string) => `https://www.youtube.com/channel/${channelId}`;

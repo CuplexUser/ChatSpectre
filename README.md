@@ -75,20 +75,27 @@ cd frontend && pnpm dev                                                       # 
 ### Workflow
 
 1. **Channels:** add a channel by `@handle`, URL or channel ID. Its recent streams are discovered automatically.
-2. **Streams:** click **Record** on live streams, **Record when live** on upcoming ones, or **Fetch replay** on finished ones.
-   Live capture is better: replays no longer contain messages that moderators deleted.
+   Switch **Watch** off to stop polling a channel: its streams disappear from the list, except the ones you recorded.
+   Pick the channel in the filter on the Streams page to see them all.
+2. **Streams:** click **Record** on live and upcoming streams, or **Fetch replay** on finished ones.
+   Live capture is better: replays no longer contain messages that moderators deleted. An upcoming stream is recorded
+   from its waiting room on, since chat opens well before the video; those messages get negative stream times.
 3. **Stream detail:** click the timeline to add topic marks, or import chapters from the video description.
 4. **Overview:** click **Look up accounts** to fetch account ages. This also runs automatically after each recording.
 5. **Analysis runs:** start a run. Then explore **Accounts**, **Copy rings**, **Paraphrase clusters** and **Cross-channel overlap**.
+   Scores change from run to run, so each account also keeps its highest and its mean score over all runs. The account
+   page lists the messages moderators removed, with the stream and channel.
 6. **Tuning:** switch rules on and off, change their weights and thresholds, and see right away how the latest run would
    score: flagged counts, the score distribution, any two signals plotted against each other, and which accounts get
    flagged or dropped. **Run analysis with these settings** starts a new run with them; nothing changes until then.
+   This is the only place to change settings: a run started from **Analysis runs** keeps those of the latest finished run.
 
 ### What adds to a score
 
 An account is flagged at 2.5 or more (each run records its own threshold). Every rule that fires is listed on the account
 page with the numbers behind it. Default thresholds live in `AnalysisParams` in `backend/chatspectre/config.py` and
-default weights in `RULE_WEIGHTS` in `backend/chatspectre/analysis/scoring.py`; the **Tuning** page overrides both per run.
+default weights in `RULE_WEIGHTS` in `backend/chatspectre/analysis/scoring.py`; the **Tuning** page overrides both, and
+later runs keep what it set.
 
 | Rule | Weight | Fires when |
 |---|---|---|

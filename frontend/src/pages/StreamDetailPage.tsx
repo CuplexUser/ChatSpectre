@@ -78,12 +78,20 @@ export function StreamDetailPage() {
               </Button>
             ) : s.live_status === "unavailable" ? null : (
               <Button variant="contained" onClick={() => record.mutate(videoId)}>
-                {s.live_status === "upcoming" ? "Record when live" : s.live_status === "live" ? "Record" : "Fetch replay"}
+                {s.live_status === "upcoming" || s.live_status === "live" ? "Record" : "Fetch replay"}
               </Button>
             )}
           </>
         }
       />
+      {s.live_status === "upcoming" && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          {active
+            ? "Recording the chat in the waiting room. It carries on into the stream once that starts."
+            : "Chat opens before the stream starts. Press Record to capture it from now on."}
+          {s.scheduled_start && ` Until then, times count from the scheduled start (${fmtDate(s.scheduled_start)}).`}
+        </Alert>
+      )}
       {s.record_mode === "replay" && (
         <Alert severity="info" sx={{ mb: 2 }}>
           Fetched as a replay, so messages that moderators deleted are missing and deletions can't be counted.
@@ -103,7 +111,7 @@ export function StreamDetailPage() {
           hint="from the latest analysis run"
         />
         <StatTile label="Moderator actions" value={fmtNum(s.n_mod_events)} hint="deletions and bans seen live" />
-        <StatTile label="Chat span" value={fmtOffset(s.duration_ms)} />
+        <StatTile label="Chat span" value={s.duration_ms !== null && s.duration_ms >= 0 ? fmtOffset(s.duration_ms) : "–"} />
       </Box>
 
       <TimelineSection videoId={videoId} />

@@ -11,13 +11,12 @@ import queue
 import threading
 import time
 from collections.abc import Iterator
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
 from ..config import settings
 from ..db import connect, utcnow
-from .ingest import ChatMessage, ModEvent, store_batch
+from .ingest import ChatMessage, ModEvent, iso_to_us, set_missing_offsets, store_batch
 
 log = logging.getLogger(__name__)
 
@@ -40,12 +39,16 @@ PERMANENT_ERRORS = {"ChatDisabled", "NoChatReplay", "VideoUnavailable", "VideoNo
 
 class ChatSource(Protocol):
     def iter_items(self, video_id: str, status: str) -> Iterator[dict[str, Any]]:
-        """Yield chat items. `status` is 'live' or 'past' (replay)."""
+        """Yield chat items. `status` is 'upcoming' (waiting room), 'live' or 'past' (replay)."""
         ...
 
     def close(self) -> None:
         """Abort an iteration in progress (called from another thread)."""
         ...
+
+
+class SourceClosed(Exception):
+    """The chat source was closed while something was still reading from it."""
 
 
 class ChatDownloaderSource:
@@ -68,14 +71,17 @@ class ChatDownloaderSource:
 
     def close(self) -> None:
         downloader = getattr(self, "_downloader", None)
-        if downloader is not None:
-            downloader.close()
+        if downloader is None:
+            return
 
+        def refuse(*_: Any, **__: Any) -> None:
+            raise SourceClosed
 
-def _parse_iso(value: str | None) -> int | None:
-    if not value:
-        return None
-    return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1_000_000)
+        # Closing a requests session doesn't stop it from being used again, and chat-downloader hands back control
+        # only when a message arrives: without this, a quiet chat is polled for as long as the worker runs.
+        for site in list(downloader.sessions.values()):
+            site.session.request = refuse
+        downloader.close()
 
 
 def parse_item(item: dict[str, Any], video_id: str, start_us: int | None) -> ChatMessage | ModEvent | None:
@@ -123,11 +129,18 @@ def parse_item(item: dict[str, Any], video_id: str, start_us: int | None) -> Cha
 
 
 class Recorder(threading.Thread):
-    """Records one stream on its own thread, flushing to the DB in small batches."""
+    """Records one stream on its own thread, flushing to the DB in small batches.
+
+    An upcoming stream is recorded from its waiting room on: the chat opens well before the video. Once the stream
+    goes live the recorder connects afresh, so a waiting-room session can't go stale and miss the broadcast.
+    """
 
     MAX_LIVE_RETRIES = 20
     # YouTube sometimes answers with a one-off bot-check page ("Unable to parse initial video data"); retry past it.
     MAX_REPLAY_RETRIES = 4
+    # How often to look whether a waiting room's stream has started, and the longest pause between connection attempts.
+    STATUS_CHECK_S = 5.0
+    MAX_WAIT_S = 300
 
     def __init__(self, video_id: str, source: ChatSource | None = None, db_path: Path | None = None) -> None:
         super().__init__(name=f"rec-{video_id}", daemon=True)
@@ -137,31 +150,49 @@ class Recorder(threading.Thread):
         self.stop_event = threading.Event()
         self.mode = "live"
         self.inserted = 0
+        self.noted = False  # a note about a problem is showing
 
     def stop(self) -> None:
         self.stop_event.set()
 
     def run(self) -> None:
         conn = connect(self.db_path)
-        row = conn.execute(
-            "SELECT live_status, actual_start FROM streams WHERE video_id = ?", (self.video_id,)
-        ).fetchone()
-        if row is None:
-            log.error("Stream %s not found", self.video_id)
-            return
-        self.mode = "live" if row["live_status"] == "live" else "replay"
-        start_us = _parse_iso(row["actual_start"])
-        conn.execute(
-            "UPDATE streams SET record_state = 'recording', record_mode = ?, record_error = NULL WHERE video_id = ?",
-            (self.mode, self.video_id),
-        )
-        attempts = 0
+        attempts = waits = 0
         final_state, error = "done", None
+        status = None
         while not self.stop_event.is_set():
+            row = self._stream(conn)
+            if row is None:
+                log.error("Stream %s not found", self.video_id)
+                conn.close()
+                return
+            if row["live_status"] == "unavailable" and status == "upcoming":
+                final_state, error = "error", "Video is no longer available"  # canceled while in the waiting room
+                break
+            # Only a waiting room turns into something else; a live recording stays one when it has to reconnect.
+            if status in (None, "upcoming") and row["live_status"] != status:
+                status = row["live_status"]
+                self.mode = "live" if status in ("live", "upcoming") else "replay"
+                conn.execute(
+                    "UPDATE streams SET record_state = 'recording', record_mode = ?, record_error = NULL "
+                    "WHERE video_id = ? AND record_state != 'stopping'",
+                    (self.mode, self.video_id),
+                )
+            set_missing_offsets(conn, self.video_id, row["actual_start"])
             try:
-                self._consume(conn, start_us)
+                self._consume(conn, status, iso_to_us(row["actual_start"]))
+                if status == "upcoming":  # the stream started, or the waiting room closed: look again
+                    waits += 1
+                    self._wait_while_upcoming(conn, waits)
+                    continue
                 break  # stream ended or replay finished
             except Exception as exc:  # network blips, YouTube hiccups
+                if status == "upcoming":  # a waiting room can open late, so this is never final
+                    waits += 1
+                    log.info("Recorder %s: no waiting room yet (%s: %s)", self.video_id, type(exc).__name__, exc)
+                    self._note(conn, "Waiting for the chat to open")
+                    self._wait_while_upcoming(conn, waits)
+                    continue
                 attempts += 1
                 error = f"{type(exc).__name__}: {exc}"
                 log.warning("Recorder %s error (attempt %d): %s", self.video_id, attempts, error)
@@ -169,10 +200,7 @@ class Recorder(threading.Thread):
                 if attempts >= limit or type(exc).__name__ in PERMANENT_ERRORS:
                     final_state = "error"
                     break
-                conn.execute(
-                    "UPDATE streams SET record_error = ? WHERE video_id = ?",
-                    (f"retrying: {error}", self.video_id),
-                )
+                self._note(conn, f"retrying: {error}")
                 self.stop_event.wait(min(60, 5 * attempts))
         if self.stop_event.is_set():
             final_state = "stopped"
@@ -187,15 +215,39 @@ class Recorder(threading.Thread):
         conn.close()
         log.info("Recorder %s finished: %s (%d new messages)", self.video_id, final_state, self.inserted)
 
-    def _consume(self, conn, start_us: int | None) -> None:
-        """Read the chat on a producer thread so flushing and stopping never wait for the next message."""
+    def _stream(self, conn):
+        return conn.execute(
+            "SELECT live_status, actual_start FROM streams WHERE video_id = ?", (self.video_id,)
+        ).fetchone()
+
+    def _note(self, conn, text: str | None) -> None:
+        """What the dashboard shows next to a recording that is not getting any messages."""
+        conn.execute("UPDATE streams SET record_error = ? WHERE video_id = ?", (text, self.video_id))
+        self.noted = text is not None
+
+    def _still_upcoming(self, conn) -> bool:
+        row = self._stream(conn)
+        return row is not None and row["live_status"] == "upcoming"
+
+    def _wait_while_upcoming(self, conn, waits: int) -> None:
+        """Pause before connecting to a waiting room again, longer each time, but not past the stream's start."""
+        deadline = time.monotonic() + min(self.MAX_WAIT_S, 15 * 2 ** min(waits, 5))
+        while time.monotonic() < deadline and self._still_upcoming(conn):
+            if self.stop_event.wait(self.STATUS_CHECK_S):
+                return
+
+    def _consume(self, conn, live_status: str, start_us: int | None) -> None:
+        """Read the chat on a producer thread so flushing and stopping never wait for the next message.
+
+        Returns when the chat ends or, in a waiting room, as soon as the stream is no longer upcoming.
+        """
         items: queue.Queue = queue.Queue(maxsize=10_000)
         done = object()
-        status = "live" if self.mode == "live" else "past"
+        source_status = live_status if live_status in ("live", "upcoming") else "past"
 
         def produce() -> None:
             try:
-                for item in self.source.iter_items(self.video_id, status):
+                for item in self.source.iter_items(self.video_id, source_status):
                     items.put(item)
                     if self.stop_event.is_set():
                         break
@@ -207,9 +259,13 @@ class Recorder(threading.Thread):
         producer.start()
         messages: list[ChatMessage] = []
         events: list[ModEvent] = []
-        last_flush = time.monotonic()
+        last_flush = last_check = time.monotonic()
         try:
             while not self.stop_event.is_set():
+                if live_status == "upcoming" and time.monotonic() - last_check >= self.STATUS_CHECK_S:
+                    last_check = time.monotonic()
+                    if not self._still_upcoming(conn):
+                        break
                 try:
                     item = items.get(timeout=0.5)
                 except queue.Empty:
@@ -219,6 +275,8 @@ class Recorder(threading.Thread):
                 if isinstance(item, BaseException):
                     raise item
                 if item is not None:
+                    if self.noted:
+                        self._note(conn, None)
                     parsed = parse_item(item, self.video_id, start_us)
                     if isinstance(parsed, ChatMessage):
                         messages.append(parsed)

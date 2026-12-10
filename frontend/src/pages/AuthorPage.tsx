@@ -24,7 +24,7 @@ import { BarChart } from "@mui/x-charts/BarChart";
 import { ScatterChart } from "@mui/x-charts/ScatterChart";
 import { Link as RouterLink, useParams } from "react-router";
 import { useAuthor, useAuthorRing } from "../api/client";
-import type { Ring, RingPartner } from "../api/types";
+import type { ModerationEvent, Ring, RingPartner } from "../api/types";
 import { Disclaimer, fmtWeight, Loading, PageHeader, QueryError, ScoreChip, Section, StatTile } from "../components/common";
 import { fmtAge, fmtDay, fmtNum, fmtOffset, fmtTimeUs, ytChannel, ytWatch } from "../lib/format";
 import { useViz } from "../modeContext";
@@ -43,7 +43,7 @@ export function AuthorPage() {
 
   if (q.isPending) return <Loading />;
   if (q.error) return <QueryError error={q.error} />;
-  const { author, features: f, streams, iat_histogram, typing, clusters, messages, flag_score } = q.data;
+  const { author, features: f, streams, iat_histogram, typing, clusters, messages, moderation, score_history: history, flag_score } = q.data;
   const typed = typing.points.filter((p) => !p.fast);
   const pasted = typing.points.filter((p) => p.fast);
   const pointLabel = (points: typeof typing.points) => (_: unknown, { dataIndex }: { dataIndex: number }) => {
@@ -78,6 +78,16 @@ export function AuthorPage() {
 
       <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: 2, mb: 3 }}>
         <StatTile label="Score" value={f ? <ScoreChip score={f.score} flagScore={flag_score} /> : "–"} hint={`flag at ≥ ${flag_score}`} />
+        <StatTile
+          label="High score"
+          value={history.runs ? <ScoreChip score={history.high} flagScore={flag_score} /> : "–"}
+          hint={history.high_at ? `first on ${fmtDay(history.high_at)}` : undefined}
+        />
+        <StatTile
+          label="Mean score"
+          value={history.runs ? <ScoreChip score={history.mean} flagScore={flag_score} /> : "–"}
+          hint={history.runs ? `over ${history.runs} analysis run${history.runs > 1 ? "s" : ""}` : undefined}
+        />
         <StatTile label="Messages" value={fmtNum(f?.msg_count ?? messages.length)} hint={f?.rate_per_min ? `${fmtNum(f.rate_per_min, 2)}/min while active` : undefined} />
         <StatTile label="Account created" value={author.created_at ? fmtDay(author.created_at) : "–"} hint={f?.account_age_days != null ? `${fmtAge(f.account_age_days)} old when first seen` : "not looked up yet"} />
         <StatTile
@@ -130,6 +140,8 @@ export function AuthorPage() {
         )}
         <Disclaimer />
       </Section>
+
+      {moderation.length > 0 && <Moderation events={moderation} />}
 
       {ring.data && <CopyAccounts ring={ring.data} authorId={author.author_id} flagScore={flag_score} />}
 
@@ -192,8 +204,10 @@ export function AuthorPage() {
           <Stack spacing={1.25}>
             {streams.map((s) => {
               const dur = Math.max(s.duration_ms ?? 1, 1);
-              const left = ((s.first_ms ?? 0) / dur) * 100;
-              const width = Math.max((((s.last_ms ?? 0) - (s.first_ms ?? 0)) / dur) * 100, 0.8);
+              // Times before 0 are from the waiting room, which can open a day ahead: the bar starts with the stream.
+              const first = Math.max(s.first_ms ?? 0, 0);
+              const left = (first / dur) * 100;
+              const width = Math.max(((Math.max(s.last_ms ?? 0, 0) - first) / dur) * 100, 0.8);
               return (
                 <Box key={s.video_id}>
                   <Stack direction="row" sx={{ gap: 1, alignItems: "baseline" }}>
@@ -276,6 +290,79 @@ export function AuthorPage() {
         </Box>
       </Section>
     </>
+  );
+}
+
+/** Which of its messages moderators removed, and where. */
+function Moderation({ events }: { events: ModerationEvent[] }) {
+  const bans = events.filter((e) => e.kind === "banned").length;
+  const deleted = events.length - bans;
+  const summary = [
+    deleted && `${deleted} message${deleted > 1 ? "s" : ""} deleted`,
+    bans && `banned or timed out ${bans === 1 ? "once" : `${bans} times`}`,
+  ].filter(Boolean);
+  return (
+    <Section title={`Moderated: ${summary.join(", ")}`}>
+      <Box sx={{ maxHeight: 420, overflow: "auto" }}>
+        <Table size="small" stickyHeader>
+          <TableHead>
+            <TableRow>
+              <TableCell>When</TableCell>
+              <TableCell>Channel</TableCell>
+              <TableCell>Stream</TableCell>
+              <TableCell>What</TableCell>
+              <TableCell>Message</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {events.map((e, i) => (
+              <ModerationRow key={i} event={e} />
+            ))}
+          </TableBody>
+        </Table>
+      </Box>
+    </Section>
+  );
+}
+
+/** A ban takes down everything the account wrote in that stream, so only its last message shows until opened. */
+function ModerationRow({ event: e }: { event: ModerationEvent }) {
+  const [open, setOpen] = useState(false);
+  const shown = open ? e.messages : e.messages.slice(-1);
+  const more = e.messages.length - 1;
+  const cell = { verticalAlign: "top" };
+  const cut = { ...cell, maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+  return (
+    <TableRow hover>
+      <TableCell sx={{ ...cell, whiteSpace: "nowrap" }}>{e.ts_us === null ? "–" : fmtTimeUs(e.ts_us)}</TableCell>
+      <TableCell sx={cut}>{e.channel_title}</TableCell>
+      <TableCell sx={cut}>
+        <Link component={RouterLink} to={`/streams/${e.video_id}`}>
+          {e.stream_title ?? e.video_id}
+        </Link>
+      </TableCell>
+      <TableCell sx={{ ...cell, whiteSpace: "nowrap" }}>{e.kind === "banned" ? "Banned or timed out" : "Deleted"}</TableCell>
+      <TableCell sx={{ ...cell, overflowWrap: "anywhere" }}>
+        {e.messages.length === 0 && (
+          <Typography variant="body2" sx={{ color: "text.secondary" }}>
+            None of its messages in this stream were recorded.
+          </Typography>
+        )}
+        {shown.map((m) => (
+          <Box key={m.message_id}>
+            <Link href={ytWatch(e.video_id, m.offset_ms)} target="_blank" rel="noreferrer" sx={{ mr: 1, fontVariantNumeric: "tabular-nums" }}>
+              {fmtOffset(m.offset_ms)}
+            </Link>
+            <ChatText text={m.raw_text} />
+          </Box>
+        ))}
+        {more > 0 && (
+          <Button size="small" onClick={() => setOpen(!open)} sx={{ mt: 0.5, ml: -0.5 }}>
+            {open ? "Show only the last message" : `Show ${more} earlier message${more > 1 ? "s" : ""}`}
+          </Button>
+        )}
+      </TableCell>
+    </TableRow>
   );
 }
 

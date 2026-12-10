@@ -12,9 +12,11 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from ..analysis.pipeline import start_run
+from ..analysis.tuning import changed_settings, next_run_params
 from ..config import AnalysisParams, settings
 from ..db import enqueue_job, latest_run_id, run_flag_score, run_params, utcnow
 from .deps import Conn, rows
+from .routes_streams import LISTED_STREAM
 
 router = APIRouter(prefix="/api", tags=["analysis"])
 
@@ -37,12 +39,13 @@ def _decode_reasons(items: list[dict]) -> list[dict]:
 
 
 class RunIn(BaseModel):
-    params: dict = {}
+    params: dict | None = None  # changes from the defaults; leave out to keep the latest run's settings
 
 
-@router.get("/analysis/defaults")
-def default_params() -> dict:
-    return asdict(settings.analysis)
+@router.get("/analysis/settings")
+def next_run_settings(conn: Conn) -> dict:
+    """The settings a new run starts with unless told otherwise: those of the latest finished run."""
+    return {"run_id": latest_run_id(conn), "changed": changed_settings(asdict(next_run_params(conn)))}
 
 
 @router.get("/analysis/runs")
@@ -50,13 +53,14 @@ def list_runs(conn: Conn) -> list[dict]:
     items = rows(conn.execute("SELECT * FROM analysis_runs ORDER BY run_id DESC LIMIT 50"))
     for item in items:
         item["params"] = json.loads(item["params"])
+        item["changed"] = changed_settings(item["params"])
         item["summary"] = json.loads(item["summary"]) if item["summary"] else None
     return items
 
 
 @router.post("/analysis/runs")
 def create_run(body: RunIn, conn: Conn) -> dict:
-    params = settings.analysis.merged(body.params)
+    params = next_run_params(conn) if body.params is None else settings.analysis.merged(body.params)
     run_id = start_run(conn, params)
     enqueue_job(conn, "analyze", json.dumps({"run_id": run_id, "params": asdict(params)}))
     return {"run_id": run_id}
@@ -69,8 +73,20 @@ def enrich(conn: Conn, refresh: bool = False) -> dict:
 
 # --- Accounts ---------------------------------------------------------------------------------------------
 
+# An account's scores over every analysis run so far, for queries with authors as a. Only scores above 0 are stored,
+# so a run an account took part in without a score counts as 0: those are the runs made since it was first seen.
+SCORE_JOIN = """LEFT JOIN (SELECT author_id, MAX(score) AS high, SUM(score) AS total, COUNT(*) AS n
+                           FROM score_history GROUP BY author_id) h ON h.author_id = a.author_id"""
+HIGH_SCORE = "COALESCE(h.high, 0)"
+SCORED_RUNS = (
+    "MAX((SELECT COUNT(*) FROM score_runs r WHERE r.started_at >= COALESCE(a.first_seen, '')), COALESCE(h.n, 0))"
+)
+MEAN_SCORE = f"COALESCE(h.total, 0) / MAX({SCORED_RUNS}, 1)"
+
 AUTHOR_SORTS = {
     "score": "f.score",
+    "high_score": HIGH_SCORE,
+    "mean_score": MEAN_SCORE,
     "msg_count": "f.msg_count",
     "iat_cv": "f.iat_cv",
     "account_age_days": "f.account_age_days",
@@ -161,7 +177,7 @@ def list_authors(
     params += filter_params
     clause = " AND ".join(where)
     sort_col = AUTHOR_SORTS.get(sort, "f.score")
-    from_sql = "FROM author_features f JOIN authors a ON a.author_id = f.author_id"
+    from_sql = f"FROM author_features f JOIN authors a ON a.author_id = f.author_id {SCORE_JOIN}"
     in_scope, flagged = conn.execute(
         f"SELECT COUNT(*), COUNT(*) FILTER (WHERE f.score >= ?) {from_sql} WHERE {' AND '.join(scope)}",
         [flag_score, *scope_params],
@@ -171,7 +187,8 @@ def list_authors(
     ).fetchone()
     items = rows(
         conn.execute(
-            f"""SELECT f.*, a.display_name, a.created_at, a.subscriber_count, a.subs_hidden, a.missing
+            f"""SELECT f.*, a.display_name, a.created_at, a.subscriber_count, a.subs_hidden, a.missing,
+                       {HIGH_SCORE} AS high_score, {MEAN_SCORE} AS mean_score
                 {from_sql}
                 WHERE {clause}
                 ORDER BY {sort_col} IS NULL, {sort_col} {order}, f.author_id
@@ -270,7 +287,56 @@ def get_author(author_id: str, conn: Conn) -> dict:
             (author_id,),
         )
     )
+    result["moderation"] = _moderation(conn, author_id)
+    result["score_history"] = dict(
+        conn.execute(
+            f"""SELECT {HIGH_SCORE} AS high, {MEAN_SCORE} AS mean, {SCORED_RUNS} AS runs,
+                       (SELECT r.started_at FROM score_history x JOIN score_runs r ON r.run_id = x.run_id
+                        WHERE x.author_id = a.author_id ORDER BY x.score DESC, x.run_id LIMIT 1) AS high_at
+                FROM authors a {SCORE_JOIN} WHERE a.author_id = ?""",
+            (author_id,),
+        ).fetchone()
+    )
     return result
+
+
+def _moderation(conn, author_id: str) -> list[dict]:
+    """What moderators removed from this account: single messages, or all it wrote in a stream when it was banned or
+    timed out. Newest first."""
+    removed = rows(
+        conn.execute(
+            """SELECT 'deleted' AS kind, m.video_id, s.title AS stream_title, c.channel_id, c.title AS channel_title,
+                      m.message_id, m.raw_text, m.ts_us, m.offset_ms
+               FROM mod_events e
+               JOIN messages m ON m.message_id = e.target_message_id
+               JOIN streams s ON s.video_id = m.video_id JOIN channels c ON c.channel_id = s.channel_id
+               WHERE m.author_id = ?""",
+            (author_id,),
+        )
+    )
+    items = [
+        {**{k: r[k] for k in ("kind", "video_id", "stream_title", "channel_id", "channel_title", "ts_us")},
+         "messages": [{k: r[k] for k in ("message_id", "raw_text", "ts_us", "offset_ms")}]}
+        for r in removed
+    ]
+    for ban in rows(
+        conn.execute(
+            """SELECT 'banned' AS kind, e.video_id, s.title AS stream_title, c.channel_id, c.title AS channel_title, e.ts_us
+               FROM mod_events e
+               JOIN streams s ON s.video_id = e.video_id JOIN channels c ON c.channel_id = s.channel_id
+               WHERE e.target_author_id = ?""",
+            (author_id,),
+        )
+    ):
+        ban["messages"] = rows(
+            conn.execute(
+                """SELECT message_id, raw_text, ts_us, offset_ms FROM messages
+                   WHERE video_id = ? AND author_id = ? AND ts_us <= ? ORDER BY ts_us""",
+                (ban["video_id"], author_id, ban["ts_us"]),
+            )
+        )
+        items.append(ban)
+    return sorted(items, key=lambda i: -(i["ts_us"] or 0))
 
 
 # --- Clusters ---------------------------------------------------------------------------------------------
@@ -401,9 +467,11 @@ def cross_channel_authors(
 @router.get("/stats")
 def stats(conn: Conn) -> dict:
     counts = conn.execute(
-        """SELECT (SELECT COUNT(*) FROM channels) AS channels,
-                  (SELECT COUNT(*) FROM streams WHERE live_status != 'none') AS streams,
-                  (SELECT COUNT(*) FROM streams WHERE live_status = 'live') AS live,
+        f"""SELECT (SELECT COUNT(*) FROM channels) AS channels,
+                  (SELECT COUNT(*) FROM streams s JOIN channels c ON c.channel_id = s.channel_id
+                   WHERE s.live_status != 'none' AND {LISTED_STREAM}) AS streams,
+                  (SELECT COUNT(*) FROM streams s JOIN channels c ON c.channel_id = s.channel_id
+                   WHERE s.live_status = 'live' AND {LISTED_STREAM}) AS live,
                   (SELECT COUNT(*) FROM messages) AS messages,
                   (SELECT COUNT(*) FROM authors) AS authors,
                   (SELECT COUNT(*) FROM authors WHERE enriched_at IS NULL) AS authors_unenriched"""

@@ -107,7 +107,7 @@ export function StreamsPage() {
           );
         if (row.live_status === "unavailable") return null;
         const label =
-          row.live_status === "upcoming" ? "Record when live" : row.live_status === "live" ? "Record" : row.msg_count ? "Re-fetch" : "Fetch replay";
+          row.live_status === "upcoming" || row.live_status === "live" ? "Record" : row.msg_count ? "Re-fetch" : "Fetch replay";
         return (
           <Button size="small" onClick={() => record.mutate(row.video_id)}>
             {label}
@@ -122,7 +122,7 @@ export function StreamsPage() {
     <>
       <PageHeader
         title="Streams"
-        subtitle="Pick the streams to record. Live streams are captured as they run, so you also see messages that moderators delete later. Finished streams are fetched as replays, which no longer contain deleted messages."
+        subtitle="Pick the streams to record. Upcoming streams are captured from the moment their chat opens, and live ones as they run, so you also see messages that moderators delete later. Finished streams are fetched as replays, which no longer contain deleted messages. Channels you no longer watch only list what you recorded."
         actions={
           <Tooltip
             title={
@@ -147,6 +147,7 @@ export function StreamsPage() {
             {(channels.data ?? []).map((c) => (
               <MenuItem key={c.channel_id} value={c.channel_id}>
                 {c.title}
+                {c.tracked ? "" : " (not watched)"}
               </MenuItem>
             ))}
           </Select>

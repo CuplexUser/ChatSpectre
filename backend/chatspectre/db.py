@@ -211,6 +211,19 @@ CREATE TABLE IF NOT EXISTS author_features (
 );
 CREATE INDEX IF NOT EXISTS idx_author_features_score ON author_features(run_id, score DESC);
 
+-- Scores outlive their run (only the latest few runs are kept), for an account's highest and mean score.
+CREATE TABLE IF NOT EXISTS score_runs (
+    run_id      INTEGER PRIMARY KEY,
+    started_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS score_history (
+    author_id  TEXT NOT NULL,
+    run_id     INTEGER NOT NULL,
+    score      REAL NOT NULL,       -- always above 0: most accounts score nothing, and their rows are left out
+    PRIMARY KEY (author_id, run_id)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS jobs (
     id           INTEGER PRIMARY KEY,
     kind         TEXT NOT NULL,     -- record | stop | analyze | enrich | refresh | backfill
@@ -291,6 +304,7 @@ def init_db(conn: sqlite3.Connection) -> None:
         "INSERT INTO meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO NOTHING",
         (str(SCHEMA_VERSION),),
     )
+    save_scores(conn)  # of the runs made before there was a score history
 
 
 @contextmanager
@@ -303,6 +317,24 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         raise
     else:
         conn.execute("COMMIT")
+
+
+def save_scores(conn: sqlite3.Connection) -> None:
+    """Copy the scores of finished runs to the history, before the runs themselves are pruned."""
+    unsaved = conn.execute(
+        """SELECT run_id, started_at FROM analysis_runs
+           WHERE status = 'done' AND run_id NOT IN (SELECT run_id FROM score_runs)"""
+    ).fetchall()
+    if not unsaved:
+        return
+    with transaction(conn):
+        for run in unsaved:
+            conn.execute("INSERT OR IGNORE INTO score_runs(run_id, started_at) VALUES(?, ?)", tuple(run))
+            conn.execute(
+                """INSERT OR IGNORE INTO score_history(author_id, run_id, score)
+                   SELECT author_id, run_id, score FROM author_features WHERE run_id = ? AND score > 0""",
+                (run["run_id"],),
+            )
 
 
 def add_quota(conn: sqlite3.Connection, units: int) -> None:

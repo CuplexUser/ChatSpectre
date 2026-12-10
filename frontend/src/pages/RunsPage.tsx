@@ -1,44 +1,34 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Alert from "@mui/material/Alert";
-import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
+import Link from "@mui/material/Link";
+import Stack from "@mui/material/Stack";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
-import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import { useDefaultParams, useRuns, useStartRun, useStats } from "../api/client";
-import { PageHeader, Section } from "../components/common";
+import { Link as RouterLink } from "react-router";
+import { useRuns, useRunSettings, useStartRun, useStats } from "../api/client";
+import type { ChangedSetting } from "../api/types";
+import { PageHeader, RULE_LABELS, Section } from "../components/common";
 import { fmtDate, fmtNum } from "../lib/format";
+import { countOverrides, loadOverrides } from "../lib/tuning";
 
-const FIELDS: { key: string; label: string; help: string; step?: number }[] = [
-  { key: "similarity_threshold", label: "Paraphrase similarity", help: "Cosine similarity (0–1) two messages need to count as rewordings of each other", step: 0.01 },
-  { key: "min_cluster_authors", label: "Min. accounts per cluster", help: "A cluster needs at least this many different accounts" },
-  { key: "min_tokens", label: "Min. words per message", help: "Shorter messages (\"lol\", \"hi\") are not clustered" },
-  { key: "regular_iat_cv", label: "Regular-timing CV", help: "Gaps between messages with a CV below this count as scripted-looking", step: 0.01 },
-  { key: "min_msgs_for_iat", label: "Min. messages for timing", help: "Accounts need this many messages before the timing rule applies" },
-  { key: "burst_threshold", label: "Burst size", help: "This many messages within the burst window counts as a burst" },
-  { key: "young_account_days", label: "Young account (days)", help: "Accounts younger than this when first seen" },
-  { key: "topic_join_window_s", label: "Topic join window (s)", help: "A first message this soon after a topic mark counts as a topic-triggered join" },
-  { key: "topic_join_ratio_threshold", label: "Topic join ratio", help: "Observed / expected topic joins needed to flag", step: 0.5 },
-  { key: "min_channels_overlap", label: "Cross-channel minimum", help: "Seen on at least this many channels" },
-  { key: "flag_score", label: "Flag score", help: "Accounts at or above this score are flagged. This only affects the run summary; the dashboard uses the server default.", step: 0.5 },
-];
+const settingName = (s: ChangedSetting) => (s.rule ? `Weight of ${RULE_LABELS[s.rule] ?? s.rule}` : s.label);
+
+const settingText = (s: ChangedSetting) =>
+  s.rule && s.value === 0 ? `${settingName(s)}: off (default ${s.default})` : `${settingName(s)}: ${s.value} (default ${s.default})`;
 
 export function RunsPage() {
   const runs = useRuns();
-  const defaults = useDefaultParams();
   const start = useStartRun();
   const stats = useStats();
-  const [params, setParams] = useState<Record<string, number>>({});
-
-  useEffect(() => {
-    if (defaults.data && Object.keys(params).length === 0) setParams(defaults.data);
-  }, [defaults.data, params]);
+  const settings = useRunSettings(runs.data?.find((r) => r.status === "done")?.run_id);
+  const [unsaved] = useState(() => countOverrides(loadOverrides()));
 
   const running = runs.data?.some((r) => r.status === "running");
 
@@ -56,28 +46,43 @@ export function RunsPage() {
       <Section
         title="New run"
         actions={
-          <>
-            <Button onClick={() => defaults.data && setParams(defaults.data)}>Reset</Button>
-            <Button variant="contained" disabled={start.isPending || running} onClick={() => start.mutate(params)}>
-              {running ? "Run in progress…" : "Start analysis"}
-            </Button>
-          </>
+          <Button variant="contained" disabled={start.isPending || running} onClick={() => start.mutate(undefined)}>
+            {running ? "Run in progress…" : "Start analysis"}
+          </Button>
         }
       >
-        <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 2 }}>
-          {FIELDS.map((f) => (
-            <Tooltip key={f.key} title={f.help} placement="top">
-              <TextField
-                size="small"
-                type="number"
-                label={f.label}
-                value={params[f.key] ?? ""}
-                onChange={(e) => setParams((p) => ({ ...p, [f.key]: Number(e.target.value) }))}
-                slotProps={{ htmlInput: { step: f.step ?? 1 } }}
-              />
-            </Tooltip>
-          ))}
-        </Box>
+        {settings.data && (
+          <>
+            <Typography variant="body2">
+              {settings.data.run_id ? `Keeps the settings of run #${settings.data.run_id}` : "Uses the default settings"}
+              {settings.data.run_id && !settings.data.changed.length ? ", which are all at their defaults" : ""}. To change
+              them, start the run from the{" "}
+              <Link component={RouterLink} to="/tuning">
+                Tuning
+              </Link>{" "}
+              page.
+            </Typography>
+            {settings.data.changed.length > 0 && (
+              <Stack direction="row" sx={{ flexWrap: "wrap", gap: 0.75, mt: 1.5, alignItems: "center" }}>
+                <Typography variant="body2" sx={{ color: "text.secondary" }}>
+                  Changed from the defaults:
+                </Typography>
+                {settings.data.changed.map((c) => (
+                  <Chip key={c.key} size="small" variant="outlined" label={settingText(c)} />
+                ))}
+              </Stack>
+            )}
+          </>
+        )}
+        {unsaved > 0 && (
+          <Alert severity="info" sx={{ mt: 2 }}>
+            {unsaved === 1 ? "A change" : `${unsaved} changes`} you made on the{" "}
+            <Link component={RouterLink} to="/tuning">
+              Tuning
+            </Link>{" "}
+            page will not be used here. To use {unsaved === 1 ? "it" : "them"}, start the run from that page.
+          </Alert>
+        )}
         <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mt: 1.5 }}>
           The first run downloads the sentence model (about 90 MB). Embeddings are cached, so later runs only embed new text.
         </Typography>
@@ -99,6 +104,7 @@ export function RunsPage() {
               <TableCell align="right">Accounts</TableCell>
               <TableCell align="right">Clusters</TableCell>
               <TableCell align="right">Flagged</TableCell>
+              <TableCell>Settings</TableCell>
               <TableCell>Notes</TableCell>
             </TableRow>
           </TableHead>
@@ -119,6 +125,15 @@ export function RunsPage() {
                 <TableCell align="right">{fmtNum(r.summary?.authors)}</TableCell>
                 <TableCell align="right">{fmtNum(r.summary?.clusters)}</TableCell>
                 <TableCell align="right">{fmtNum(r.summary?.flagged)}</TableCell>
+                <TableCell sx={{ whiteSpace: "nowrap" }}>
+                  {r.changed.length ? (
+                    <Tooltip title={<span style={{ whiteSpace: "pre-line" }}>{r.changed.map(settingText).join("\n")}</span>}>
+                      <Chip size="small" variant="outlined" label={`${r.changed.length} changed`} />
+                    </Tooltip>
+                  ) : (
+                    "defaults"
+                  )}
+                </TableCell>
                 <TableCell sx={{ color: r.error ? "error.main" : "text.secondary", maxWidth: 360, overflowWrap: "anywhere" }}>
                   {r.error ??
                     (r.summary
@@ -129,7 +144,7 @@ export function RunsPage() {
             ))}
             {runs.data?.length === 0 && (
               <TableRow>
-                <TableCell colSpan={8} sx={{ color: "text.secondary", textAlign: "center", py: 4 }}>
+                <TableCell colSpan={9} sx={{ color: "text.secondary", textAlign: "center", py: 4 }}>
                   No runs yet.
                 </TableCell>
               </TableRow>

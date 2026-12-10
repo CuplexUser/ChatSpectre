@@ -12,6 +12,16 @@ from .deps import Conn, rows
 
 router = APIRouter(prefix="/api", tags=["streams"])
 
+# A channel that is no longer watched only contributes what was recorded from it. Nothing polls it either, so the
+# live status of its other streams would be out of date. Needs streams as s and channels as c.
+LISTED_STREAM = "(c.tracked = 1 OR s.msg_count > 0 OR s.record_state IN ('queued', 'recording', 'stopping'))"
+
+# A message's stream time. Until a stream starts its waiting-room messages have none, so the scheduled start stands
+# in for 0:00. Needs messages as m and streams as s.
+STREAM_TIME = (
+    "COALESCE(m.offset_ms, m.ts_us / 1000 - 1000 * CAST(strftime('%s', s.scheduled_start) AS INTEGER))"
+)
+
 
 class ChapterIn(BaseModel):
     start_ms: int
@@ -37,6 +47,8 @@ def list_streams(
     if channel_id:
         where.append("s.channel_id = ?")
         params.append(channel_id)
+    else:
+        where.append(LISTED_STREAM)
     if status:
         where.append("s.live_status = ?")
         params.append(status)
@@ -72,8 +84,8 @@ def get_stream(video_id: str, conn: Conn) -> dict:
     stats = conn.execute(
         f"""SELECT COUNT(DISTINCT author_id) AS n_authors,
                    COUNT(DISTINCT author_id) FILTER (WHERE author_id IN ({flagged_sql})) AS n_flagged_authors,
-                   MAX(offset_ms) AS duration_ms
-            FROM messages WHERE video_id = ?""",
+                   MAX({STREAM_TIME}) AS duration_ms
+            FROM messages m JOIN streams s ON s.video_id = m.video_id WHERE m.video_id = ?""",
         (*flagged_params, video_id),
     ).fetchone()
     stream.update(dict(stats))
@@ -120,13 +132,16 @@ def timeline(video_id: str, conn: Conn, bucket_s: int = Query(60, ge=5, le=3600)
     bucket_ms = bucket_s * 1000
     data = rows(
         conn.execute(
-            f"""SELECT (offset_ms / ?) * ? AS t_ms,
+            # SQLite rounds integer division toward zero; chat from before the start needs it rounded down.
+            f"""WITH timed AS (SELECT {STREAM_TIME} AS t, m.author_id
+                               FROM messages m JOIN streams s ON s.video_id = m.video_id WHERE m.video_id = ?)
+                SELECT (CASE WHEN t < 0 THEN (t + 1) / ? - 1 ELSE t / ? END) * ? AS t_ms,
                        COUNT(*) AS total,
                        COUNT(*) FILTER (WHERE author_id IN ({flagged_sql})) AS flagged,
                        COUNT(DISTINCT author_id) AS authors
-                FROM messages WHERE video_id = ? AND offset_ms IS NOT NULL
+                FROM timed WHERE t IS NOT NULL
                 GROUP BY 1 ORDER BY 1""",
-            (bucket_ms, bucket_ms, *flagged_params, video_id),
+            (video_id, bucket_ms, bucket_ms, bucket_ms, *flagged_params),
         )
     )
     return {"bucket_s": bucket_s, "run_id": run_id, "buckets": data}
@@ -136,7 +151,7 @@ def timeline(video_id: str, conn: Conn, bucket_s: int = Query(60, ge=5, le=3600)
 def messages(
     video_id: str,
     conn: Conn,
-    after_ms: int = -1,
+    after_ms: int | None = None,
     limit: int = Query(500, ge=1, le=5000),
     flagged_only: bool = False,
     author_id: str | None = None,
@@ -144,8 +159,11 @@ def messages(
 ) -> list[dict]:
     """Chat messages in stream order; order=desc returns the newest `limit` messages, newest first."""
     run_id = latest_run_id(conn)
-    where = ["m.video_id = ?", "COALESCE(m.offset_ms, 0) > ?"]
-    params: list = [run_id, video_id, after_ms]
+    where = ["m.video_id = ?"]
+    params: list = [run_id, video_id]
+    if after_ms is not None:
+        where.append(f"{STREAM_TIME} > ?")
+        params.append(after_ms)
     if flagged_only:
         where.append("f.score >= ?")
         params.append(run_flag_score(conn, run_id))
@@ -155,13 +173,15 @@ def messages(
     params.append(limit)
     return rows(
         conn.execute(
-            f"""SELECT m.message_id, m.author_id, a.display_name, m.raw_text, m.ts_us, m.offset_ms, m.msg_type,
+            f"""SELECT m.message_id, m.author_id, a.display_name, m.raw_text, m.ts_us,
+                       {STREAM_TIME} AS offset_ms, m.msg_type,
                        f.score, EXISTS(SELECT 1 FROM mod_events e WHERE e.target_message_id = m.message_id) AS deleted
                 FROM messages m
+                JOIN streams s ON s.video_id = m.video_id
                 JOIN authors a ON a.author_id = m.author_id
                 LEFT JOIN author_features f ON f.author_id = m.author_id AND f.run_id = ?
                 WHERE {' AND '.join(where)}
-                ORDER BY m.offset_ms {order}, m.ts_us {order} LIMIT ?""",
+                ORDER BY {STREAM_TIME} {order}, m.ts_us {order} LIMIT ?""",
             params,
         )
     )

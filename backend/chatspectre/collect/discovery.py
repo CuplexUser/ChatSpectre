@@ -15,6 +15,7 @@ import feedparser
 import httpx
 
 from ..db import transaction, utcnow
+from .ingest import set_missing_offsets
 from .youtube_api import YouTubeApi, YouTubeApiError, parse_channel_input
 
 log = logging.getLogger(__name__)
@@ -89,6 +90,7 @@ def upsert_videos(conn: sqlite3.Connection, channel_id: str, videos: list[dict[s
                     now,
                 ),
             )
+            set_missing_offsets(conn, video["id"], details.get("actualStartTime"))
     return len(videos)
 
 
@@ -137,6 +139,17 @@ def refresh_channel(conn: sqlite3.Connection, api: YouTubeApi, channel_id: str) 
     count = _update_in_chunks(conn, api, channel_id, to_check)
     conn.execute("UPDATE channels SET last_polled_at = ? WHERE channel_id = ?", (utcnow(), channel_id))
     return count
+
+
+def recheck_recordings(conn: sqlite3.Connection, api: YouTubeApi) -> int:
+    """Re-check streams being recorded on channels that are not watched: nothing else would notice them start or end."""
+    by_channel: dict[str, list[str]] = {}
+    for row in conn.execute(
+        """SELECT s.channel_id, s.video_id FROM streams s JOIN channels c ON c.channel_id = s.channel_id
+           WHERE c.tracked = 0 AND s.record_state IN ('queued', 'recording') AND s.live_status IN ('live', 'upcoming')"""
+    ):
+        by_channel.setdefault(row["channel_id"], []).append(row["video_id"])
+    return sum(_update_in_chunks(conn, api, channel_id, ids) for channel_id, ids in by_channel.items())
 
 
 def live_playlist_id(channel_id: str) -> str | None:

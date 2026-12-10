@@ -16,6 +16,7 @@ import type {
   Rescore,
   Ring,
   Rings,
+  RunSettings,
   Stats,
   Stream,
   StreamDetail,
@@ -203,8 +204,9 @@ export const useRescore = (runId: number | undefined, params: Partial<ParamValue
     staleTime: Infinity,
   });
 
-export const useDefaultParams = () =>
-  useQuery({ queryKey: ["defaults"], queryFn: get<Record<string, number>>("/api/analysis/defaults") });
+/** The settings a new run starts with: those of the latest finished run. */
+export const useRunSettings = (latestRun: number | undefined) =>
+  useQuery({ queryKey: ["run-settings", latestRun], queryFn: get<RunSettings>("/api/analysis/settings") });
 
 // --- Mutations ----------------------------------------------------------------------------------------------
 
@@ -284,9 +286,10 @@ export const useChaptersFromDescription = (videoId: string) =>
     [["stream", videoId], ["peri", videoId]],
   );
 
+/** Start a run with the latest run's settings, or with the given ones. */
 export const useStartRun = () =>
   useAction(
-    (params: Record<string, unknown>) =>
+    (params: Record<string, unknown> | undefined) =>
       api<{ run_id: number }>("/api/analysis/runs", { method: "POST", json: { params } }),
     [["runs"], ["jobs"], ["tuning"], ["rings"]],
   );

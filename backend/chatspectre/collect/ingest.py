@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from ..db import transaction, utcnow
 
@@ -30,6 +31,26 @@ def token_count(norm_text: str) -> int:
     """Words in the text, not counting emoji shortcodes, URLs or mentions (so emoji-only lines stay short)."""
     text = _SHORTCODE_RE.sub(" ", norm_text).replace("<url>", " ").replace("@user", " ")
     return len(_TOKEN_RE.findall(text))
+
+
+def iso_to_us(value: str | None) -> int | None:
+    """An ISO timestamp from the Data API in microseconds since the epoch."""
+    if not value:
+        return None
+    return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1_000_000)
+
+
+def set_missing_offsets(conn: sqlite3.Connection, video_id: str, actual_start: str | None) -> None:
+    """Give messages from before the stream started their place on its timeline, as negative stream times.
+
+    Chat opens before the video does, and until it starts nobody knows when "0:00" is, so those are stored without one.
+    """
+    start_us = iso_to_us(actual_start)
+    if start_us is not None:
+        conn.execute(
+            "UPDATE messages SET offset_ms = (ts_us - ?) / 1000 WHERE video_id = ? AND offset_ms IS NULL",
+            (start_us, video_id),
+        )
 
 
 @dataclass

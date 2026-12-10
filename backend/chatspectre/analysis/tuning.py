@@ -11,7 +11,8 @@ import json
 import sqlite3
 from dataclasses import dataclass, fields
 
-from ..config import AnalysisParams
+from ..config import AnalysisParams, settings
+from ..db import latest_run_id, run_params
 from .scoring import RULE_WEIGHTS, AuthorSignals, ScoreResult, score_author
 
 
@@ -79,8 +80,10 @@ FEATURE_SETTINGS = [
     Setting("ring_min_shared", "Rings", "Shared texts per pair", 1, 10, 1),
     Setting("ring_max_authors", "Rings", "Ignore texts posted by more than", 3, 200, 1),
     Setting("name_similarity", "Rings", "Handle similarity", 0.5, 1, 0.05),
+    Setting("min_tokens", "Paraphrases", "Words for a message to count", 2, 15, 1, 'Shorter ones ("lol", "hi") are left out'),
     Setting("similarity_threshold", "Paraphrases", "Paraphrase similarity", 0.6, 0.98, 0.01),
     Setting("min_cluster_authors", "Paraphrases", "Accounts per cluster", 2, 20, 1),
+    Setting("topic_join_window_s", "Topic marks", "Join window after a mark (s)", 30, 600, 10, "How soon counts as a join"),
 ]
 
 RULE_HELP = {
@@ -124,6 +127,31 @@ def settings_meta() -> dict:
         "features": describe(FEATURE_SETTINGS),
         "rules": [{"rule": r, "weight": w, "help": RULE_HELP.get(r, "")} for r, w in RULE_WEIGHTS.items()],
     }
+
+
+def next_run_params(conn: sqlite3.Connection) -> AnalysisParams:
+    """Settings carry over from run to run: a new run keeps the latest one's until the tuning page changes them.
+
+    Only what the tuning page shows carries over. Anything else comes from the code, where it can still be changed.
+    """
+    keep = {s.key for s in [*SCORING_SETTINGS, *FEATURE_SETTINGS]} | {"rule_weights"}
+    latest = run_params(conn, latest_run_id(conn))
+    return settings.analysis.merged({k: v for k, v in latest.items() if k in keep})
+
+
+def changed_settings(params: dict) -> list[dict]:
+    """Where a run's settings differ from the defaults."""
+    defaults = settings.analysis
+    out = []
+    for s in [*SCORING_SETTINGS, *FEATURE_SETTINGS]:
+        value, default = params.get(s.key), getattr(defaults, s.key)
+        if value is not None and value != default:
+            out.append({"key": s.key, "label": f"{s.group}: {s.label}", "value": value, "default": default})
+    for rule, weight in (params.get("rule_weights") or {}).items():
+        default = defaults.rule_weights.get(rule, RULE_WEIGHTS.get(rule))
+        if default is not None and weight != default:
+            out.append({"key": rule, "rule": rule, "label": rule, "value": weight, "default": default})
+    return out
 
 
 @dataclass

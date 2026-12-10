@@ -45,14 +45,8 @@ import {
   StatTile,
 } from "../components/common";
 import { fmtNum } from "../lib/format";
+import { countOverrides, loadOverrides, NO_OVERRIDES, saveOverrides, type Overrides } from "../lib/tuning";
 import { useViz } from "../modeContext";
-
-/** Changes relative to the run being tuned: settings by key, and rule weights by rule. */
-type Overrides = { params: Record<string, number>; weights: Record<string, number> };
-
-const EMPTY: Overrides = { params: {}, weights: {} };
-
-const STORAGE_KEY = "cs-tuning";
 
 const AXIS_LABELS: Record<string, string> = {
   msg_count: "Messages",
@@ -95,15 +89,6 @@ function useDebounced<T>(value: T, ms: number): T {
   return v;
 }
 
-function loadOverrides(): Overrides {
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Partial<Overrides>;
-    return { params: saved.params ?? {}, weights: saved.weights ?? {} };
-  } catch {
-    return EMPTY;
-  }
-}
-
 export function TuningPage() {
   const meta = useTuning();
   if (meta.isPending) return <Loading />;
@@ -115,7 +100,7 @@ function Tuner({ meta }: { meta: TuningMeta }) {
   const navigate = useNavigate();
   const startRun = useStartRun();
   const [overrides, setOverrides] = useState<Overrides>(loadOverrides);
-  useEffect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides)), [overrides]);
+  useEffect(() => saveOverrides(overrides), [overrides]);
 
   const base = meta.run_params;
   const baseWeights = useMemo(
@@ -161,17 +146,20 @@ function Tuner({ meta }: { meta: TuningMeta }) {
   const changed = (key: string) => overrides.params[key] !== undefined;
 
   const changedFeatures = meta.features.filter((s) => changed(s.key));
-  const nChanged = Object.keys(overrides.params).length + Object.keys(overrides.weights).length;
+  const nChanged = countOverrides(overrides);
 
   const run = () => {
-    const params: Record<string, unknown> = {
-      ...base,
-      ...overrides.params,
-      rule_weights: { ...baseWeights, ...overrides.weights },
-    };
+    // Only what this page shows, and only the weights that differ: anything else keeps following the defaults.
+    const params: Record<string, unknown> = Object.fromEntries(
+      [...meta.scoring, ...meta.features].map((s) => [s.key, value(s.key)]),
+    );
+    params.rule_weights = Object.fromEntries(
+      meta.rules.filter((r) => weight(r.rule) !== r.weight).map((r) => [r.rule, weight(r.rule)]),
+    );
     startRun.mutate(params, {
       onSuccess: () => {
-        setOverrides(EMPTY);
+        saveOverrides(NO_OVERRIDES); // at once: the runs page reads it before this page's effect has run
+        setOverrides(NO_OVERRIDES);
         navigate("/runs");
       },
     });
@@ -184,12 +172,12 @@ function Tuner({ meta }: { meta: TuningMeta }) {
         subtitle={
           <>
             Change rule weights and thresholds and see right away how run #{meta.run_id} would score. Nothing is saved until
-            you start a new run with these settings.
+            you start a new run with these settings; every run after that keeps them.
           </>
         }
         actions={
           <>
-            <Button onClick={() => setOverrides(EMPTY)} disabled={nChanged === 0}>
+            <Button onClick={() => setOverrides(NO_OVERRIDES)} disabled={nChanged === 0}>
               Back to run #{meta.run_id}
             </Button>
             <Button onClick={toDefaults}>Defaults</Button>
